@@ -12,17 +12,6 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
-function isModelUnavailableError(err) {
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    msg.includes("unknown_model") ||
-    msg.includes("unable to find suitable provider") ||
-    msg.includes("NOT_FOUND") ||
-    msg.includes("is not found") ||
-    msg.includes("404")
-  );
-}
-
 export default async function handler(req) {
   if (req.method === "OPTIONS") return jsonResponse({}, 204);
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
@@ -61,9 +50,13 @@ export default async function handler(req) {
           ? "Write clear, natural, modern Hindi in Devanagari script."
           : "Write crisp, luxury Indian real estate English.";
 
+    const useDirectGoogle = apiKey.startsWith("AIza");
     const ai = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      httpOptions: {
+        ...(useDirectGoogle ? { baseUrl: "https://generativelanguage.googleapis.com" } : {}),
+        headers: { "User-Agent": "aistudio-build" },
+      },
     });
 
     const prompt = `You are a top real estate video copywriter. Write a high-converting voiceover script and concise marketing metadata for a ${durationSec}-second property walkthrough video.
@@ -77,7 +70,7 @@ Language Style: ${langInstruction}
 Target spoken word count: approximately ${targetWords} words so it finishes smoothly within ${Math.max(8, durationSec - 3)} seconds and ends with a clear call to action to call the number shown below.
 Do NOT include stage directions, brackets, emojis, or timestamps inside voiceoverScript.`;
 
-    const models = ["gemini-4-hydrogen", "gemini-2.5-flash"];
+    const models = ["gemini-2.5-flash", "gemini-4-hydrogen"];
     let response;
     let lastErr;
     for (const model of models) {
@@ -101,7 +94,6 @@ Do NOT include stage directions, brackets, emojis, or timestamps inside voiceove
         break;
       } catch (err) {
         lastErr = err;
-        if (!isModelUnavailableError(err)) throw err;
       }
     }
     if (!response) throw lastErr;
@@ -119,3 +111,7 @@ Do NOT include stage directions, brackets, emojis, or timestamps inside voiceove
     );
   }
 }
+
+export const config = {
+  path: "/api/ai/script",
+};

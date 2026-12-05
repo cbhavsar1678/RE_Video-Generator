@@ -66,29 +66,12 @@ function parseWavDuration(buffer) {
   return (buffer.length - 44) / byteRate;
 }
 
-function isModelUnavailableError(err) {
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    msg.includes("unknown_model") ||
-    msg.includes("unable to find suitable provider") ||
-    msg.includes("NOT_FOUND") ||
-    msg.includes("is not found") ||
-    msg.includes("404") ||
-    msg.includes("does not support")
-  );
-}
-
-async function synthesizeWithModel(client, model, text, voiceName, style, useSpeechMetadata) {
+async function synthesizeSpeech(client, model, text, voiceName, style, useSpeechMetadata) {
   const contents = useSpeechMetadata
     ? [
         {
           role: "user",
-          parts: [
-            {
-              text,
-              speechMetadata: { style },
-            },
-          ],
+          parts: [{ text, speechMetadata: { style } }],
         },
       ]
     : [
@@ -96,7 +79,7 @@ async function synthesizeWithModel(client, model, text, voiceName, style, useSpe
           role: "user",
           parts: [
             {
-              text: `Speak the following narration in this vocal style (${style}):\n\n${text}`,
+              text: `Speak the following real-estate narration in this style (${style}):\n\n${text}`,
             },
           ],
         },
@@ -117,13 +100,12 @@ async function synthesizeWithModel(client, model, text, voiceName, style, useSpe
 
   const part = response.candidates?.[0]?.content?.parts?.[0];
   const rawBase64 = part?.inlineData?.data;
-  const rawMime = part?.inlineData?.mimeType || "audio/wav";
+  const rawMime = part?.inlineData?.mimeType || "audio/L16;codec=pcm;rate=24000";
   if (!rawBase64) {
     throw new Error("Voice synthesis returned no audio payload.");
   }
 
-  const rawBuf = Buffer.from(rawBase64, "base64");
-  const wavBuf = ensureWavBuffer(rawBuf, rawMime);
+  const wavBuf = ensureWavBuffer(Buffer.from(rawBase64, "base64"), rawMime);
   return {
     audioBase64: wavBuf.toString("base64"),
     mimeType: "audio/wav",
@@ -141,7 +123,7 @@ export default async function handler(req) {
       return jsonResponse(
         {
           error:
-            "GEMINI_API_KEY is missing in Netlify Environment Variables. Add GEMINI_API_KEY in Netlify → Site configuration → Environment variables and trigger a redeploy.",
+            "GEMINI_API_KEY is not configured in Netlify Environment Variables. Add your Google Gemini API key in Netlify → Site configuration → Environment variables and redeploy.",
         },
         500
       );
@@ -153,7 +135,7 @@ export default async function handler(req) {
     const rawStyle =
       typeof body?.style === "string" && body.style.trim().length > 0
         ? body.style.trim()
-        : "Excited, enthusiastic, energetic, slightly fast-paced young Indian female real estate presenter speaking vibrant, cheerful Hindi with an upbeat smile and lively promotional energy.";
+        : "Excited, enthusiastic, energetic, slightly fast-paced young Indian female real estate presenter speaking vibrant, cheerful Hindi with an upbeat smile.";
 
     if (!rawText) return jsonResponse({ error: "Voiceover script text is required." }, 400);
     if (rawText.length > 800) {
@@ -162,75 +144,46 @@ export default async function handler(req) {
 
     const voiceName = ALLOWED_VOICES.has(rawVoice) ? rawVoice : "Kore";
 
-    const defaultClient = new GoogleGenAI({
+    // When a real Google AI Studio key (AIza...) is provided on Netlify, call Google Gemini directly
+    // to avoid Netlify AI Gateway rejecting TTS models or adding proxy latency.
+    const useDirectGoogle = apiKey.startsWith("AIza");
+    const client = new GoogleGenAI({
       apiKey,
       apiVersion: "v1beta",
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      httpOptions: {
+        ...(useDirectGoogle ? { baseUrl: "https://generativelanguage.googleapis.com" } : {}),
+        headers: { "User-Agent": "aistudio-build" },
+      },
     });
 
-    // If Netlify AI Gateway rejects newer TTS models and the user configured a real Google API key,
-    // also prepare a direct Google Gemini API client bypassing GOOGLE_GEMINI_BASE_URL.
-    const clients = [defaultClient];
-    if (process.env.GOOGLE_GEMINI_BASE_URL && apiKey.startsWith("AIza")) {
-      clients.push(
-        new GoogleGenAI({
-          apiKey,
-          apiVersion: "v1beta",
-          httpOptions: {
-            baseUrl: "https://generativelanguage.googleapis.com",
-            headers: { "User-Agent": "aistudio-build" },
-          },
-        })
-      );
-    }
-
-    const modelAttempts = [
-      { model: "gemini-3.8-flash-lite-tts", useSpeechMetadata: true },
-      { model: "gemini-3.8-flash-tts", useSpeechMetadata: true },
+    // Try public Gemini TTS model first on Netlify so execution finishes fast (well within 10s limit)
+    const attempts = [
       { model: "gemini-2.5-flash-preview-tts", useSpeechMetadata: false },
+      { model: "gemini-3.8-flash-lite-tts", useSpeechMetadata: true },
     ];
 
     let lastErr;
-    for (const client of clients) {
-      for (const attempt of modelAttempts) {
-        try {
-          const result = await synthesizeWithModel(
-            client,
-            attempt.model,
-            rawText,
-            voiceName,
-            rawStyle,
-            attempt.useSpeechMetadata
-          );
-          return jsonResponse(result);
-        } catch (err) {
-          lastErr = err;
-          if (!isModelUnavailableError(err)) {
-            const msg = err instanceof Error ? err.message : String(err);
-            const retryable = msg.includes("503") || msg.includes("500") || msg.includes("UNAVAILABLE");
-            if (retryable) {
-              await new Promise((r) => setTimeout(r, 700));
-              try {
-                const retryRes = await synthesizeWithModel(
-                  client,
-                  attempt.model,
-                  rawText,
-                  voiceName,
-                  rawStyle,
-                  attempt.useSpeechMetadata
-                );
-                return jsonResponse(retryRes);
-              } catch (retryErr) {
-                lastErr = retryErr;
-              }
-            }
-          }
-        }
+    for (const attempt of attempts) {
+      try {
+        const result = await synthesizeSpeech(
+          client,
+          attempt.model,
+          rawText,
+          voiceName,
+          rawStyle,
+          attempt.useSpeechMetadata
+        );
+        return jsonResponse(result);
+      } catch (err) {
+        lastErr = err;
       }
     }
 
     const errMsg = lastErr instanceof Error ? lastErr.message : String(lastErr);
-    return jsonResponse({ error: errMsg || "Failed to generate voiceover audio." }, 502);
+    return jsonResponse(
+      { error: errMsg || "Voiceover synthesis failed on this provider." },
+      502
+    );
   } catch (err) {
     return jsonResponse(
       { error: err instanceof Error ? err.message : "Failed to generate voiceover audio." },
@@ -238,3 +191,7 @@ export default async function handler(req) {
     );
   }
 }
+
+export const config = {
+  path: "/api/voiceover",
+};

@@ -12,17 +12,6 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
-function isModelUnavailableError(err) {
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    msg.includes("unknown_model") ||
-    msg.includes("unable to find suitable provider") ||
-    msg.includes("NOT_FOUND") ||
-    msg.includes("is not found") ||
-    msg.includes("404")
-  );
-}
-
 export default async function handler(req) {
   if (req.method === "OPTIONS") return jsonResponse({}, 204);
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
@@ -52,12 +41,16 @@ export default async function handler(req) {
       Math.max(14, (targetDurationSec - 2.5) * (tone === "excited" ? 2.4 : 1.9))
     );
 
+    const useDirectGoogle = apiKey.startsWith("AIza");
     const ai = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      httpOptions: {
+        ...(useDirectGoogle ? { baseUrl: "https://generativelanguage.googleapis.com" } : {}),
+        headers: { "User-Agent": "aistudio-build" },
+      },
     });
 
-    const models = ["gemini-4-hydrogen", "gemini-2.5-flash"];
+    const models = ["gemini-2.5-flash", "gemini-4-hydrogen"];
     let response;
     let lastErr;
     for (const model of models) {
@@ -79,7 +72,6 @@ export default async function handler(req) {
         break;
       } catch (err) {
         lastErr = err;
-        if (!isModelUnavailableError(err)) throw err;
       }
     }
     if (!response) throw lastErr;
@@ -95,3 +87,7 @@ export default async function handler(req) {
     );
   }
 }
+
+export const config = {
+  path: "/api/ai/fit-script",
+};
