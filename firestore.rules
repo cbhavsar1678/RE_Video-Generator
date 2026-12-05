@@ -28,7 +28,7 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function projectAllowedKeys() {
+    function projectRequiredKeys() {
       return [
         'ownerId',
         'projectName',
@@ -63,6 +63,42 @@ service cloud.firestore {
       ];
     }
 
+    function projectAllowedKeys() {
+      return [
+        'ownerId',
+        'projectName',
+        'brandName',
+        'locationLine',
+        'propertyTagline',
+        'logoRef',
+        'introImageRef',
+        'outroImageRef',
+        'mediaItems',
+        'totalDurationSec',
+        'introDurationSec',
+        'outroDurationSec',
+        'trimStartSec',
+        'trimEndSec',
+        'aspectRatio',
+        'exportPresetId',
+        'bottomText',
+        'outroLine1',
+        'outroLine2',
+        'voiceoverScript',
+        'voiceName',
+        'voiceTone',
+        'voicePlaybackRate',
+        'voiceStartOffsetSec',
+        'ambientMusicEnabled',
+        'ambientMusicVolume',
+        'musicTrackId',
+        'showSubtleCaptions',
+        'keepCornerLogoOnOutro',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
     function projectEditableKeys() {
       return [
         'projectName',
@@ -90,6 +126,7 @@ service cloud.firestore {
         'voiceStartOffsetSec',
         'ambientMusicEnabled',
         'ambientMusicVolume',
+        'musicTrackId',
         'showSubtleCaptions',
         'keepCornerLogoOnOutro',
         'updatedAt'
@@ -113,7 +150,7 @@ service cloud.firestore {
     }
 
     function isValidProject(data) {
-      return data.keys().hasAll(projectAllowedKeys())
+      return data.keys().hasAll(projectRequiredKeys())
         && data.keys().hasOnly(projectAllowedKeys())
         && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
         && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 120
@@ -147,6 +184,13 @@ service cloud.firestore {
         && data.voiceStartOffsetSec is number && data.voiceStartOffsetSec >= 0 && data.voiceStartOffsetSec <= 10
         && data.ambientMusicEnabled is bool
         && data.ambientMusicVolume is number && data.ambientMusicVolume >= 0 && data.ambientMusicVolume <= 1
+        && (!('musicTrackId' in data) || (data.musicTrackId is string && data.musicTrackId in [
+          'upbeat-promo',
+          'luxury-piano',
+          'warm-acoustic',
+          'cinematic-ambient',
+          'custom'
+        ]))
         && data.showSubtleCaptions is bool
         && data.keepCornerLogoOnOutro is bool
         && data.createdAt is timestamp

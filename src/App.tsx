@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { CinemaStage } from "./components/CinemaStage";
 import { VoiceoverPanel } from "./components/VoiceoverPanel";
+import { BackgroundMusicPanel } from "./components/BackgroundMusicPanel";
 import { MediaManager } from "./components/MediaManager";
 import {
   ProjectLibraryPanel,
@@ -29,6 +30,7 @@ import {
   SAMPLE_SAIVEN_PROJECT,
   VOICE_TONE_STYLES,
   type ExportPreset,
+  type MusicTrackId,
   type ProjectMediaItem,
   type VoiceToneMode,
   type WalkthroughProject,
@@ -130,6 +132,11 @@ export default function App() {
   const [generatedVideoFilename, setGeneratedVideoFilename] = useState<string>("");
   const [generationCount, setGenerationCount] = useState(0);
 
+  // Background Music State
+  const [customMusicName, setCustomMusicName] = useState<string | null>(null);
+  const [previewingTrackId, setPreviewingTrackId] = useState<MusicTrackId | null>(null);
+  const [monitorDuringExport, setMonitorDuringExport] = useState<boolean>(true);
+
   // Refs for Playback, Web Audio, & Cancellation
   const rafRef = useRef<number>(0);
   const playStartPerfRef = useRef<number>(0);
@@ -137,8 +144,11 @@ export default function App() {
   const playEndLimitRef = useRef<number>(20);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const voiceBufferRef = useRef<AudioBuffer | null>(null);
+  const customMusicBufferRef = useRef<AudioBuffer | null>(null);
   const activeVoiceNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const activeAmbientNodesRef = useRef<AudioNode[]>([]);
+  const previewMusicNodesRef = useRef<AudioNode[]>([]);
+  const previewMusicTimerRef = useRef<number | null>(null);
   const soloAudioRef = useRef<HTMLAudioElement | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
 
@@ -224,7 +234,29 @@ export default function App() {
     setCurrentTime((t) => Math.min(t, project.totalDurationSec));
   }, [project.totalDurationSec]);
 
+  const stopMusicPreview = useCallback(() => {
+    if (previewMusicTimerRef.current !== null) {
+      window.clearTimeout(previewMusicTimerRef.current);
+      previewMusicTimerRef.current = null;
+    }
+    if (previewMusicNodesRef.current.length > 0) {
+      for (const node of previewMusicNodesRef.current) {
+        try {
+          if ("stop" in node && typeof (node as OscillatorNode).stop === "function") {
+            (node as OscillatorNode).stop();
+          }
+          node.disconnect();
+        } catch {
+          // Already stopped
+        }
+      }
+      previewMusicNodesRef.current = [];
+    }
+    setPreviewingTrackId(null);
+  }, []);
+
   const stopLiveAudio = useCallback(() => {
+    stopMusicPreview();
     if (activeVoiceNodeRef.current) {
       try {
         activeVoiceNodeRef.current.stop();
@@ -251,7 +283,7 @@ export default function App() {
       soloAudioRef.current.pause();
       soloAudioRef.current = null;
     }
-  }, []);
+  }, [stopMusicPreview]);
 
   const ensureAudioContext = useCallback(async () => {
     if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
@@ -371,6 +403,8 @@ export default function App() {
           const ctx = await ensureAudioContext();
           const now = ctx.currentTime + 0.03;
 
+          let voiceWindowSec: { start: number; end: number } | null = null;
+
           if (voiceBufferRef.current) {
             const voiceOffsetInTimeline = project.voiceStartOffsetSec;
             const rate = project.voicePlaybackRate;
@@ -381,11 +415,12 @@ export default function App() {
             const overlapEnd = Math.min(limitEnd, voiceEndInTimeline);
 
             if (overlapEnd > overlapStart) {
+              voiceWindowSec = { start: overlapStart, end: overlapEnd };
               const src = ctx.createBufferSource();
               src.buffer = voiceBufferRef.current;
               src.playbackRate.value = rate;
               const gain = ctx.createGain();
-              gain.gain.value = 1.05;
+              gain.gain.value = 1.15;
               src.connect(gain);
               gain.connect(ctx.destination);
 
@@ -405,7 +440,12 @@ export default function App() {
               now,
               project.ambientMusicVolume,
               totalDur,
-              limitEnd
+              limitEnd,
+              {
+                trackId: project.musicTrackId || "upbeat-promo",
+                customMusicBuffer: customMusicBufferRef.current,
+                voiceWindowSec,
+              }
             );
           }
         } catch {
@@ -433,6 +473,7 @@ export default function App() {
       isMuted,
       project.ambientMusicEnabled,
       project.ambientMusicVolume,
+      project.musicTrackId,
       project.totalDurationSec,
       project.trimEndSec,
       project.trimStartSec,
@@ -808,7 +849,7 @@ export default function App() {
     a.remove();
   };
 
-  // Unified Generate / Regenerate Video Pipeline (respecting Trim + Export Preset!)
+  // Unified Generate / Regenerate Video Pipeline (respecting Trim + Export Preset + Sound!)
   const handleGenerateVideo = async (options?: {
     forceFreshVoice?: boolean;
     shuffleMotion?: boolean;
@@ -825,6 +866,15 @@ export default function App() {
     setGenerationError(null);
     setGenerationProgress(0);
     setIsGeneratingVideo(true);
+
+    // Unlock AudioContext synchronously during user click gesture so Chrome/Safari
+    // NEVER mute or stall the MediaRecorder audio stream!
+    let unlockedAudioCtx: AudioContext | null = null;
+    try {
+      unlockedAudioCtx = await ensureAudioContext();
+    } catch {
+      unlockedAudioCtx = null;
+    }
 
     const controller = new AbortController();
     exportAbortRef.current = controller;
@@ -862,8 +912,6 @@ export default function App() {
             forceFreshVoice
           );
         } catch {
-          // On static deployments (e.g., Netlify without API backend), continue rendering
-          // with any uploaded/existing audio or ambient soundtrack so download still works.
           activeVoiceBase64 = voiceoverBase64;
         }
       } else if (!hasScript && !voiceoverBase64) {
@@ -887,7 +935,12 @@ export default function App() {
           setGenerationProgress(Math.max(8, pct));
           setCurrentTime(timeSec);
         },
-        controller.signal
+        {
+          audioContext: unlockedAudioCtx,
+          customMusicBuffer: customMusicBufferRef.current,
+          monitorAudio: monitorDuringExport && !isMuted,
+          signal: controller.signal,
+        }
       );
 
       if (generatedVideoUrl) URL.revokeObjectURL(generatedVideoUrl);
@@ -912,6 +965,65 @@ export default function App() {
       setIsGeneratingVideo(false);
       setGenerationStage("");
       exportAbortRef.current = null;
+    }
+  };
+
+  const handleTogglePreviewMusic = async (trackId: MusicTrackId) => {
+    if (previewingTrackId === trackId) {
+      stopMusicPreview();
+      return;
+    }
+    pausePlayback();
+    stopMusicPreview();
+    try {
+      const ctx = await ensureAudioContext();
+      const now = ctx.currentTime + 0.03;
+      const previewDur = 6.5;
+      const nodes = scheduleAmbientSoundtrack(
+        ctx,
+        ctx.destination,
+        0,
+        now,
+        project.ambientMusicVolume,
+        previewDur,
+        previewDur,
+        {
+          trackId,
+          customMusicBuffer: customMusicBufferRef.current,
+        }
+      );
+      previewMusicNodesRef.current = nodes;
+      setPreviewingTrackId(trackId);
+      previewMusicTimerRef.current = window.setTimeout(() => {
+        stopMusicPreview();
+      }, previewDur * 1000 + 150);
+    } catch {
+      stopMusicPreview();
+    }
+  };
+
+  const handleUploadCustomMusic = async (file: File) => {
+    stopMusicPreview();
+    try {
+      const ab = await file.arrayBuffer();
+      const tempCtx = new AudioContext();
+      const decoded = await tempCtx.decodeAudioData(ab.slice(0));
+      await tempCtx.close();
+      customMusicBufferRef.current = decoded;
+      setCustomMusicName(file.name);
+      handleUpdateProject({ ambientMusicEnabled: true, musicTrackId: "custom" });
+      showTemporaryStatus(`Loaded music "${file.name}"`);
+    } catch {
+      setStorageError("Could not decode uploaded music file. Try MP3, WAV, or M4A.");
+    }
+  };
+
+  const handleClearCustomMusic = () => {
+    stopMusicPreview();
+    customMusicBufferRef.current = null;
+    setCustomMusicName(null);
+    if (project.musicTrackId === "custom") {
+      handleUpdateProject({ musicTrackId: "upbeat-promo" });
     }
   };
 
@@ -1290,6 +1402,21 @@ export default function App() {
               onTestVoiceOnly={handleTestVoiceOnly}
               onDownloadWav={handleDownloadWav}
               onUploadAudioFile={handleUploadAudioFile}
+            />
+
+            {/* Background Music Selector, Upload & Audio Mix */}
+            <BackgroundMusicPanel
+              project={project}
+              customMusicName={customMusicName}
+              previewingTrackId={previewingTrackId}
+              monitorDuringExport={monitorDuringExport}
+              onUpdateProject={handleUpdateProject}
+              onTogglePreviewTrack={handleTogglePreviewMusic}
+              onUploadCustomMusic={handleUploadCustomMusic}
+              onClearCustomMusic={handleClearCustomMusic}
+              onToggleMonitorDuringExport={() =>
+                setMonitorDuringExport((prev) => !prev)
+              }
             />
 
             {/* Live Timeline & Export Summary */}

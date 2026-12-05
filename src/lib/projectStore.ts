@@ -23,6 +23,7 @@ import {
   type AspectRatioMode,
   type CameraMotionPreset,
   type ExportPresetId,
+  type MusicTrackId,
   type ProjectMediaItem,
   type WalkthroughProject,
 } from "../walkthrough/config";
@@ -39,6 +40,13 @@ const LOCAL_STORAGE_KEY = "walkthrough_studio_projects_v1";
 
 const VALID_PRESET_IDS = new Set<string>(EXPORT_PRESETS.map((p) => p.id));
 const VALID_RATIOS = new Set<string>(["16:9", "9:16", "1:1"]);
+const VALID_MUSIC_TRACKS = new Set<string>([
+  "upbeat-promo",
+  "luxury-piano",
+  "warm-acoustic",
+  "cinematic-ambient",
+  "custom",
+]);
 const VALID_MOTIONS = new Set<string>([
   "zoom-in",
   "zoom-out",
@@ -121,6 +129,9 @@ function buildValidatedPayload(project: WalkthroughProject) {
     voiceStartOffsetSec: clampNum(project.voiceStartOffsetSec, 0, 10),
     ambientMusicEnabled: Boolean(project.ambientMusicEnabled),
     ambientMusicVolume: clampNum(project.ambientMusicVolume, 0, 1),
+    musicTrackId: (VALID_MUSIC_TRACKS.has(project.musicTrackId)
+      ? project.musicTrackId
+      : "upbeat-promo") as MusicTrackId,
     showSubtleCaptions: Boolean(project.showSubtleCaptions),
     keepCornerLogoOnOutro: Boolean(project.keepCornerLogoOnOutro),
   };
@@ -210,7 +221,10 @@ function docDataToProject(id: string, data: Record<string, unknown>): Walkthroug
     voiceStartOffsetSec: Number(data.voiceStartOffsetSec) || 1.0,
     ambientMusicEnabled: data.ambientMusicEnabled !== false,
     ambientMusicVolume:
-      typeof data.ambientMusicVolume === "number" ? data.ambientMusicVolume : 0.22,
+      typeof data.ambientMusicVolume === "number" ? data.ambientMusicVolume : 0.55,
+    musicTrackId: VALID_MUSIC_TRACKS.has(String(data.musicTrackId))
+      ? (String(data.musicTrackId) as MusicTrackId)
+      : "upbeat-promo",
     showSubtleCaptions: data.showSubtleCaptions !== false,
     keepCornerLogoOnOutro: Boolean(data.keepCornerLogoOnOutro),
   };

@@ -16,6 +16,47 @@ export type ExportPresetId =
   | "instagram-square-1x1"
   | "cinema-qhd-16x9";
 
+export type MusicTrackId =
+  | "upbeat-promo"
+  | "luxury-piano"
+  | "warm-acoustic"
+  | "cinematic-ambient"
+  | "custom";
+
+export interface MusicTrackOption {
+  id: Exclude<MusicTrackId, "custom">;
+  name: string;
+  mood: string;
+  bpm: number;
+}
+
+export const MUSIC_TRACKS: MusicTrackOption[] = [
+  {
+    id: "upbeat-promo",
+    name: "Upbeat Modern Promo",
+    mood: "Energetic & Commercial",
+    bpm: 114,
+  },
+  {
+    id: "luxury-piano",
+    name: "Luxury Lounge Piano",
+    mood: "Warm & Refined",
+    bpm: 86,
+  },
+  {
+    id: "warm-acoustic",
+    name: "Warm Acoustic Breeze",
+    mood: "Inviting & Natural",
+    bpm: 96,
+  },
+  {
+    id: "cinematic-ambient",
+    name: "Cinematic Showcase",
+    mood: "Spacious & Architectural",
+    bpm: 78,
+  },
+];
+
 export interface ExportPreset {
   id: ExportPresetId;
   name: string;
@@ -157,6 +198,7 @@ export interface WalkthroughProject {
   voiceStartOffsetSec: number;
   ambientMusicEnabled: boolean;
   ambientMusicVolume: number;
+  musicTrackId: MusicTrackId;
   showSubtleCaptions: boolean;
   keepCornerLogoOnOutro: boolean;
   updatedAtIso?: string;
@@ -276,7 +318,8 @@ export const SAMPLE_SAIVEN_PROJECT: WalkthroughProject = {
   voicePlaybackRate: 1.12,
   voiceStartOffsetSec: 1.0,
   ambientMusicEnabled: true,
-  ambientMusicVolume: 0.22,
+  ambientMusicVolume: 0.55,
+  musicTrackId: "upbeat-promo",
   showSubtleCaptions: true,
   keepCornerLogoOnOutro: false,
 };
@@ -310,7 +353,8 @@ export function createBlankProject(): WalkthroughProject {
     voicePlaybackRate: 1.1,
     voiceStartOffsetSec: 1.0,
     ambientMusicEnabled: true,
-    ambientMusicVolume: 0.22,
+    ambientMusicVolume: 0.55,
+    musicTrackId: "upbeat-promo",
     showSubtleCaptions: true,
     keepCornerLogoOnOutro: false,
   };

@@ -19,7 +19,7 @@ export async function postJsonApi<T>(
   const contentType = resp.headers.get("content-type") || "";
   if (!contentType.includes("application/json")) {
     throw new Error(
-      "AI backend server is not connected on this static deployment. Set VITE_API_BASE_URL to your backend URL, or upload your own voiceover audio to generate and download videos directly."
+      "AI endpoint not found on this deployment. Make sure Netlify Functions are deployed (redeploy after latest commit) and GEMINI_API_KEY is added in Netlify Site configuration → Environment variables."
     );
   }
 

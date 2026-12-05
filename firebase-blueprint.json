@@ -134,6 +134,17 @@
           "type": "number",
           "description": "Ambient music gain level (0 to 1)."
         },
+        "musicTrackId": {
+          "type": "string",
+          "enum": [
+            "upbeat-promo",
+            "luxury-piano",
+            "warm-acoustic",
+            "cinematic-ambient",
+            "custom"
+          ],
+          "description": "Selected background music soundtrack style."
+        },
         "showSubtleCaptions": {
           "type": "boolean",
           "description": "Whether per-scene Exterior/Interior captions render."
