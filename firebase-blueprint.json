@@ -1,0 +1,198 @@
+{
+  "entities": {
+    "WalkthroughProjectRecord": {
+      "title": "WalkthroughProjectRecord",
+      "description": "A saved real estate walkthrough video project including brand text, timeline settings, trim range, export preset, voiceover script, and lightweight media references (never raw image binaries).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the project owner."
+        },
+        "projectName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Property project name."
+        },
+        "brandName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Agency or developer brand name."
+        },
+        "locationLine": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Location label shown in intro and end frame."
+        },
+        "propertyTagline": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Short property tagline."
+        },
+        "logoRef": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Static asset path or IndexedDB reference key for the brand logo."
+        },
+        "introImageRef": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Static asset path or IndexedDB reference key for the intro backdrop."
+        },
+        "outroImageRef": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Static asset path or IndexedDB reference key for the end-frame backdrop."
+        },
+        "mediaItems": {
+          "type": "array",
+          "description": "Bounded list (max 24) of exterior and interior walkthrough media descriptors."
+        },
+        "totalDurationSec": {
+          "type": "number",
+          "description": "Target full video duration in seconds (10 to 60)."
+        },
+        "introDurationSec": {
+          "type": "number",
+          "description": "Animated logo intro duration in seconds (1 to 10)."
+        },
+        "outroDurationSec": {
+          "type": "number",
+          "description": "Center-logo end frame duration in seconds (2 to 12)."
+        },
+        "trimStartSec": {
+          "type": "number",
+          "description": "Trim in-point in seconds."
+        },
+        "trimEndSec": {
+          "type": "number",
+          "description": "Trim out-point in seconds."
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "9:16", "1:1"],
+          "description": "Output canvas aspect ratio."
+        },
+        "exportPresetId": {
+          "type": "string",
+          "enum": [
+            "youtube-hd-16x9",
+            "reels-hd-9x16",
+            "whatsapp-compact-9x16",
+            "instagram-square-1x1",
+            "cinema-qhd-16x9"
+          ],
+          "description": "Selected video export preset identifier."
+        },
+        "bottomText": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Persistent bottom contact bar display text."
+        },
+        "outroLine1": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Primary contact CTA on final end frame."
+        },
+        "outroLine2": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Website and social handle line on final end frame."
+        },
+        "voiceoverScript": {
+          "type": "string",
+          "maxLength": 800,
+          "description": "Hindi, Hinglish, or English voiceover narration script."
+        },
+        "voiceName": {
+          "type": "string",
+          "enum": ["Kore", "Zephyr"],
+          "description": "Selected Gemini TTS female voice name."
+        },
+        "voiceTone": {
+          "type": "string",
+          "enum": ["excited", "calm"],
+          "description": "Delivery energy preset."
+        },
+        "voicePlaybackRate": {
+          "type": "number",
+          "description": "Narration playback rate multiplier (0.75 to 1.4)."
+        },
+        "voiceStartOffsetSec": {
+          "type": "number",
+          "description": "Delay in seconds before narration starts."
+        },
+        "ambientMusicEnabled": {
+          "type": "boolean",
+          "description": "Whether soft ambient background score is active."
+        },
+        "ambientMusicVolume": {
+          "type": "number",
+          "description": "Ambient music gain level (0 to 1)."
+        },
+        "showSubtleCaptions": {
+          "type": "boolean",
+          "description": "Whether per-scene Exterior/Interior captions render."
+        },
+        "keepCornerLogoOnOutro": {
+          "type": "boolean",
+          "description": "Whether top-right watermark persists over end frame."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the project record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the project record was last modified."
+        }
+      },
+      "required": [
+        "ownerId",
+        "projectName",
+        "brandName",
+        "locationLine",
+        "propertyTagline",
+        "logoRef",
+        "introImageRef",
+        "outroImageRef",
+        "mediaItems",
+        "totalDurationSec",
+        "introDurationSec",
+        "outroDurationSec",
+        "trimStartSec",
+        "trimEndSec",
+        "aspectRatio",
+        "exportPresetId",
+        "bottomText",
+        "outroLine1",
+        "outroLine2",
+        "voiceoverScript",
+        "voiceName",
+        "voiceTone",
+        "voicePlaybackRate",
+        "voiceStartOffsetSec",
+        "ambientMusicEnabled",
+        "ambientMusicVolume",
+        "showSubtleCaptions",
+        "keepCornerLogoOnOutro",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/WalkthroughProjectRecord"
+      },
+      "description": "User-owned real estate walkthrough video projects with full CRUD access restricted strictly to the authenticated, email-verified owner."
+    }
+  }
+}

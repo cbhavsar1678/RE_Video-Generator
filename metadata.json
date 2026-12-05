@@ -1,0 +1,8 @@
+{
+  "name": "Saiven Realty Walkthrough Studio",
+  "description": "20-second architectural walkthrough video producer with animated branding, exterior and interior showcase, and slow female Hindi voiceover for Saiven Realty, Randesan, Gandhinagar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

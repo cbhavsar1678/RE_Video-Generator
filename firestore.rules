@@ -1,0 +1,184 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function projectAllowedKeys() {
+      return [
+        'ownerId',
+        'projectName',
+        'brandName',
+        'locationLine',
+        'propertyTagline',
+        'logoRef',
+        'introImageRef',
+        'outroImageRef',
+        'mediaItems',
+        'totalDurationSec',
+        'introDurationSec',
+        'outroDurationSec',
+        'trimStartSec',
+        'trimEndSec',
+        'aspectRatio',
+        'exportPresetId',
+        'bottomText',
+        'outroLine1',
+        'outroLine2',
+        'voiceoverScript',
+        'voiceName',
+        'voiceTone',
+        'voicePlaybackRate',
+        'voiceStartOffsetSec',
+        'ambientMusicEnabled',
+        'ambientMusicVolume',
+        'showSubtleCaptions',
+        'keepCornerLogoOnOutro',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
+    function projectEditableKeys() {
+      return [
+        'projectName',
+        'brandName',
+        'locationLine',
+        'propertyTagline',
+        'logoRef',
+        'introImageRef',
+        'outroImageRef',
+        'mediaItems',
+        'totalDurationSec',
+        'introDurationSec',
+        'outroDurationSec',
+        'trimStartSec',
+        'trimEndSec',
+        'aspectRatio',
+        'exportPresetId',
+        'bottomText',
+        'outroLine1',
+        'outroLine2',
+        'voiceoverScript',
+        'voiceName',
+        'voiceTone',
+        'voicePlaybackRate',
+        'voiceStartOffsetSec',
+        'ambientMusicEnabled',
+        'ambientMusicVolume',
+        'showSubtleCaptions',
+        'keepCornerLogoOnOutro',
+        'updatedAt'
+      ];
+    }
+
+    function isValidMediaList(items) {
+      return items is list
+        && items.size() <= 24
+        && (
+          items.size() == 0
+          || (
+            items[0] is map
+            && items[0].keys().hasAll(['id', 'category', 'title', 'imageRef'])
+            && items[0].id is string && items[0].id.size() <= 128
+            && items[0].category in ['exterior', 'interior']
+            && items[0].title is string && items[0].title.size() <= 120
+            && items[0].imageRef is string && items[0].imageRef.size() <= 300
+          )
+        );
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(projectAllowedKeys())
+        && data.keys().hasOnly(projectAllowedKeys())
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 120
+        && data.brandName is string && data.brandName.size() <= 120
+        && data.locationLine is string && data.locationLine.size() <= 160
+        && data.propertyTagline is string && data.propertyTagline.size() <= 160
+        && data.logoRef is string && data.logoRef.size() <= 300
+        && data.introImageRef is string && data.introImageRef.size() <= 300
+        && data.outroImageRef is string && data.outroImageRef.size() <= 300
+        && isValidMediaList(data.mediaItems)
+        && data.totalDurationSec is number && data.totalDurationSec >= 10 && data.totalDurationSec <= 60
+        && data.introDurationSec is number && data.introDurationSec >= 1 && data.introDurationSec <= 10
+        && data.outroDurationSec is number && data.outroDurationSec >= 2 && data.outroDurationSec <= 12
+        && data.trimStartSec is number && data.trimStartSec >= 0 && data.trimStartSec < data.trimEndSec
+        && data.trimEndSec is number && data.trimEndSec <= data.totalDurationSec
+        && data.aspectRatio in ['16:9', '9:16', '1:1']
+        && data.exportPresetId in [
+          'youtube-hd-16x9',
+          'reels-hd-9x16',
+          'whatsapp-compact-9x16',
+          'instagram-square-1x1',
+          'cinema-qhd-16x9'
+        ]
+        && data.bottomText is string && data.bottomText.size() <= 160
+        && data.outroLine1 is string && data.outroLine1.size() <= 160
+        && data.outroLine2 is string && data.outroLine2.size() <= 160
+        && data.voiceoverScript is string && data.voiceoverScript.size() <= 800
+        && data.voiceName in ['Kore', 'Zephyr']
+        && data.voiceTone in ['excited', 'calm']
+        && data.voicePlaybackRate is number && data.voicePlaybackRate >= 0.75 && data.voicePlaybackRate <= 1.4
+        && data.voiceStartOffsetSec is number && data.voiceStartOffsetSec >= 0 && data.voiceStartOffsetSec <= 10
+        && data.ambientMusicEnabled is bool
+        && data.ambientMusicVolume is number && data.ambientMusicVolume >= 0 && data.ambientMusicVolume <= 1
+        && data.showSubtleCaptions is bool
+        && data.keepCornerLogoOnOutro is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /projects/{projectId} {
+      allow get: if isVerifiedUser()
+        && isValidId(projectId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(projectEditableKeys());
+
+      allow delete: if isVerifiedUser()
+        && isValidId(projectId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}
