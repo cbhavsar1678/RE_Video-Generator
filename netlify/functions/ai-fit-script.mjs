@@ -12,6 +12,17 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
+function isModelUnavailableError(err) {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("unknown_model") ||
+    msg.includes("unable to find suitable provider") ||
+    msg.includes("NOT_FOUND") ||
+    msg.includes("is not found") ||
+    msg.includes("404")
+  );
+}
+
 export default async function handler(req) {
   if (req.method === "OPTIONS") return jsonResponse({}, 204);
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
@@ -46,20 +57,32 @@ export default async function handler(req) {
       httpOptions: { headers: { "User-Agent": "aistudio-build" } },
     });
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: `Rewrite and tighten/polish this real estate voiceover script so it preserves the exact same language (Hindi/Hinglish/English), project names, and key selling points, while flowing naturally in approximately ${targetWords} words for a ${targetDurationSec}-second video cut. Return spoken text only (no brackets or emojis).\n\nOriginal Script:\n${script}`,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            voiceoverScript: { type: Type.STRING },
+    const models = ["gemini-4-hydrogen", "gemini-2.5-flash"];
+    let response;
+    let lastErr;
+    for (const model of models) {
+      try {
+        response = await ai.models.generateContent({
+          model,
+          contents: `Rewrite and tighten/polish this real estate voiceover script so it preserves the exact same language (Hindi/Hinglish/English), project names, and key selling points, while flowing naturally in approximately ${targetWords} words for a ${targetDurationSec}-second video cut. Return spoken text only (no brackets or emojis).\n\nOriginal Script:\n${script}`,
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                voiceoverScript: { type: Type.STRING },
+              },
+              required: ["voiceoverScript"],
+            },
           },
-          required: ["voiceoverScript"],
-        },
-      },
-    });
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (!isModelUnavailableError(err)) throw err;
+      }
+    }
+    if (!response) throw lastErr;
 
     const parsed = JSON.parse((response.text ?? "{}").trim());
     return jsonResponse({
@@ -72,4 +95,3 @@ export default async function handler(req) {
     );
   }
 }
-

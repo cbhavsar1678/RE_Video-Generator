@@ -21,6 +21,17 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
+function isModelUnavailableError(err) {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("unknown_model") ||
+    msg.includes("unable to find suitable provider") ||
+    msg.includes("NOT_FOUND") ||
+    msg.includes("is not found") ||
+    msg.includes("404")
+  );
+}
+
 export default async function handler(req) {
   if (req.method === "OPTIONS") return jsonResponse({}, 204);
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
@@ -48,37 +59,49 @@ export default async function handler(req) {
       httpOptions: { headers: { "User-Agent": "aistudio-build" } },
     });
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: "image/jpeg",
-              data: imageBase64,
+    const models = ["gemini-4-hydrogen", "gemini-2.5-flash"];
+    let response;
+    let lastErr;
+    for (const model of models) {
+      try {
+        response = await ai.models.generateContent({
+          model,
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: "image/jpeg",
+                  data: imageBase64,
+                },
+              },
+              {
+                text: "Analyze this real estate architectural photo. Classify whether it is an 'exterior' (building facade, garden, courtyard, pool, walkway, sports court, terrace exterior) or 'interior' (living room, dining, kitchen, bedroom, bathroom, balcony lounge). Write a refined 2 to 4 word luxury architectural caption title (e.g. 'Twilight Courtyard Pavilion', 'Panoramic Living & Dining'). Also choose the most cinematic Ken Burns camera motion from: zoom-in, zoom-out, pan-left, pan-right, tilt-up, tilt-down.",
+              },
+            ],
+          },
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                category: { type: Type.STRING, enum: ["exterior", "interior"] },
+                title: { type: Type.STRING },
+                recommendedMotion: {
+                  type: Type.STRING,
+                  enum: ["zoom-in", "zoom-out", "pan-left", "pan-right", "tilt-up", "tilt-down"],
+                },
+              },
+              required: ["category", "title", "recommendedMotion"],
             },
           },
-          {
-            text: "Analyze this real estate architectural photo. Classify whether it is an 'exterior' (building facade, garden, courtyard, pool, walkway, sports court, terrace exterior) or 'interior' (living room, dining, kitchen, bedroom, bathroom, balcony lounge). Write a refined 2 to 4 word luxury architectural caption title (e.g. 'Twilight Courtyard Pavilion', 'Panoramic Living & Dining'). Also choose the most cinematic Ken Burns camera motion from: zoom-in, zoom-out, pan-left, pan-right, tilt-up, tilt-down.",
-          },
-        ],
-      },
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            category: { type: Type.STRING, enum: ["exterior", "interior"] },
-            title: { type: Type.STRING },
-            recommendedMotion: {
-              type: Type.STRING,
-              enum: ["zoom-in", "zoom-out", "pan-left", "pan-right", "tilt-up", "tilt-down"],
-            },
-          },
-          required: ["category", "title", "recommendedMotion"],
-        },
-      },
-    });
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (!isModelUnavailableError(err)) throw err;
+      }
+    }
+    if (!response) throw lastErr;
 
     const parsed = JSON.parse((response.text ?? "{}").trim());
     return jsonResponse({
@@ -95,4 +118,3 @@ export default async function handler(req) {
     );
   }
 }
-

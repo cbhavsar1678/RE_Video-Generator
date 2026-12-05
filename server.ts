@@ -40,6 +40,41 @@ interface CachedAudio {
 
 const ttsCache = new Map<string, CachedAudio>();
 
+function parseSampleRate(mimeType: string): number {
+  const m = mimeType.match(/rate=(\d+)/i);
+  return m ? Number(m[1]) || 24000 : 24000;
+}
+
+function ensureWavBuffer(rawBuffer: Buffer, mimeType: string): Buffer {
+  if (
+    rawBuffer.length >= 44 &&
+    rawBuffer.toString("ascii", 0, 4) === "RIFF" &&
+    rawBuffer.toString("ascii", 8, 12) === "WAVE"
+  ) {
+    return rawBuffer;
+  }
+  const sampleRate = parseSampleRate(mimeType);
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + rawBuffer.length, 4);
+  header.write("WAVE", 8, "ascii");
+  header.write("fmt ", 12, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(rawBuffer.length, 40);
+  return Buffer.concat([header, rawBuffer]);
+}
+
 function parseWavDuration(buffer: Buffer): number {
   if (buffer.length < 44) return 0;
   if (buffer.toString("ascii", 0, 4) !== "RIFF" || buffer.toString("ascii", 8, 12) !== "WAVE") {
@@ -59,68 +94,102 @@ function parseWavDuration(buffer: Buffer): number {
   return (buffer.length - 44) / byteRate;
 }
 
+function isModelUnavailableError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return (
+    message.includes("unknown_model") ||
+    message.includes("unable to find suitable provider") ||
+    message.includes("NOT_FOUND") ||
+    message.includes("is not found") ||
+    message.includes("404") ||
+    message.includes("does not support")
+  );
+}
+
 async function generateVoiceoverWithRetry(
   text: string,
   voiceName: string,
   style: string,
   attempts = 2
 ): Promise<CachedAudio> {
+  const modelAttempts = [
+    { model: "gemini-3.8-flash-lite-tts", useSpeechMetadata: true },
+    { model: "gemini-3.8-flash-tts", useSpeechMetadata: true },
+    { model: "gemini-2.5-flash-preview-tts", useSpeechMetadata: false },
+  ];
+
   let lastError: unknown;
-  for (let i = 0; i <= attempts; i++) {
-    try {
-      const response = await ttsAi.models.generateContent({
-        model: "gemini-3.8-flash-lite-tts",
-        contents: [
-          {
-            role: "user",
-            parts: [
+  for (const spec of modelAttempts) {
+    for (let i = 0; i <= attempts; i++) {
+      try {
+        const contents = spec.useSpeechMetadata
+          ? [
               {
-                text,
-                speechMetadata: {
-                  style,
-                },
-              } as Record<string, unknown>,
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ["AUDIO"],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName },
+                role: "user",
+                parts: [
+                  {
+                    text,
+                    speechMetadata: { style },
+                  } as Record<string, unknown>,
+                ],
+              },
+            ]
+          : [
+              {
+                role: "user",
+                parts: [
+                  {
+                    text: `Speak the following narration in this vocal style (${style}):\n\n${text}`,
+                  },
+                ],
+              },
+            ];
+
+        const response = await ttsAi.models.generateContent({
+          model: spec.model,
+          contents,
+          config: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
+              },
             },
           },
-        },
-      });
+        });
 
-      const part = response.candidates?.[0]?.content?.parts?.[0];
-      const base64Audio = part?.inlineData?.data;
-      const mimeType = part?.inlineData?.mimeType || "audio/wav";
+        const part = response.candidates?.[0]?.content?.parts?.[0];
+        const rawBase64 = part?.inlineData?.data;
+        const rawMime = part?.inlineData?.mimeType || "audio/wav";
 
-      if (!base64Audio) {
-        throw new Error("Voice synthesis returned no audio payload.");
+        if (!rawBase64) {
+          throw new Error("Voice synthesis returned no audio payload.");
+        }
+
+        const wavBuffer = ensureWavBuffer(Buffer.from(rawBase64, "base64"), rawMime);
+        const durationSec = parseWavDuration(wavBuffer);
+
+        return {
+          audioBase64: wavBuffer.toString("base64"),
+          mimeType: "audio/wav",
+          durationSec,
+        };
+      } catch (err: unknown) {
+        lastError = err;
+        if (isModelUnavailableError(err)) {
+          break;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        const isRetryable =
+          message.includes("503") ||
+          message.includes("500") ||
+          message.includes("UNAVAILABLE") ||
+          message.includes("timeout");
+        if (!isRetryable || i === attempts) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 700 * (i + 1)));
       }
-
-      const wavBuffer = Buffer.from(base64Audio, "base64");
-      const durationSec = parseWavDuration(wavBuffer);
-
-      return {
-        audioBase64: base64Audio,
-        mimeType,
-        durationSec,
-      };
-    } catch (err: unknown) {
-      lastError = err;
-      const message = err instanceof Error ? err.message : String(err);
-      const isRetryable =
-        message.includes("503") ||
-        message.includes("500") ||
-        message.includes("UNAVAILABLE") ||
-        message.includes("timeout");
-      if (!isRetryable || i === attempts) {
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, 700 * (i + 1)));
     }
   }
   throw lastError;

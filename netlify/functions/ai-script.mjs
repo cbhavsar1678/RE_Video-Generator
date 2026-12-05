@@ -12,6 +12,17 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
+function isModelUnavailableError(err) {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("unknown_model") ||
+    msg.includes("unable to find suitable provider") ||
+    msg.includes("NOT_FOUND") ||
+    msg.includes("is not found") ||
+    msg.includes("404")
+  );
+}
+
 export default async function handler(req) {
   if (req.method === "OPTIONS") return jsonResponse({}, 204);
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
@@ -66,22 +77,34 @@ Language Style: ${langInstruction}
 Target spoken word count: approximately ${targetWords} words so it finishes smoothly within ${Math.max(8, durationSec - 3)} seconds and ends with a clear call to action to call the number shown below.
 Do NOT include stage directions, brackets, emojis, or timestamps inside voiceoverScript.`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            voiceoverScript: { type: Type.STRING },
-            propertyTagline: { type: Type.STRING },
-            socialCaption: { type: Type.STRING },
+    const models = ["gemini-4-hydrogen", "gemini-2.5-flash"];
+    let response;
+    let lastErr;
+    for (const model of models) {
+      try {
+        response = await ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                voiceoverScript: { type: Type.STRING },
+                propertyTagline: { type: Type.STRING },
+                socialCaption: { type: Type.STRING },
+              },
+              required: ["voiceoverScript", "propertyTagline", "socialCaption"],
+            },
           },
-          required: ["voiceoverScript", "propertyTagline", "socialCaption"],
-        },
-      },
-    });
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (!isModelUnavailableError(err)) throw err;
+      }
+    }
+    if (!response) throw lastErr;
 
     const parsed = JSON.parse((response.text ?? "{}").trim());
     return jsonResponse({
@@ -96,4 +119,3 @@ Do NOT include stage directions, brackets, emojis, or timestamps inside voiceove
     );
   }
 }
-
