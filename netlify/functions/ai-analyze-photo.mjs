@@ -96,6 +96,3 @@ export default async function handler(req) {
   }
 }
 
-export const config = {
-  path: "/api/ai/analyze-photo",
-};

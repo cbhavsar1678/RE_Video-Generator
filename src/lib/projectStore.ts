@@ -221,7 +221,7 @@ function docDataToProject(id: string, data: Record<string, unknown>): Walkthroug
     voiceStartOffsetSec: Number(data.voiceStartOffsetSec) || 1.0,
     ambientMusicEnabled: data.ambientMusicEnabled !== false,
     ambientMusicVolume:
-      typeof data.ambientMusicVolume === "number" ? data.ambientMusicVolume : 0.55,
+      typeof data.ambientMusicVolume === "number" ? data.ambientMusicVolume : 0.18,
     musicTrackId: VALID_MUSIC_TRACKS.has(String(data.musicTrackId))
       ? (String(data.musicTrackId) as MusicTrackId)
       : "upbeat-promo",

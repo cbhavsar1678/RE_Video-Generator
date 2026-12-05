@@ -16,10 +16,12 @@ import {
 
 interface BackgroundMusicPanelProps {
   project: WalkthroughProject;
+  voiceoverVolume: number;
   customMusicName: string | null;
   previewingTrackId: MusicTrackId | null;
   monitorDuringExport: boolean;
   onUpdateProject: (patch: Partial<WalkthroughProject>) => void;
+  onChangeVoiceoverVolume: (vol: number) => void;
   onTogglePreviewTrack: (trackId: MusicTrackId) => void;
   onUploadCustomMusic: (file: File) => void;
   onClearCustomMusic: () => void;
@@ -28,10 +30,12 @@ interface BackgroundMusicPanelProps {
 
 export const BackgroundMusicPanel: React.FC<BackgroundMusicPanelProps> = ({
   project,
+  voiceoverVolume,
   customMusicName,
   previewingTrackId,
   monitorDuringExport,
   onUpdateProject,
+  onChangeVoiceoverVolume,
   onTogglePreviewTrack,
   onUploadCustomMusic,
   onClearCustomMusic,
@@ -39,6 +43,7 @@ export const BackgroundMusicPanel: React.FC<BackgroundMusicPanelProps> = ({
 }) => {
   const musicInputRef = useRef<HTMLInputElement | null>(null);
   const volumePct = Math.round(project.ambientMusicVolume * 100);
+  const voicePct = Math.round(voiceoverVolume * 100);
 
   return (
     <section
@@ -207,8 +212,31 @@ export const BackgroundMusicPanel: React.FC<BackgroundMusicPanelProps> = ({
         </div>
       </div>
 
-      {/* Music Volume Slider + Live Export Audio Monitor */}
+      {/* Voiceover (Full) & Background Music (Low) Mix Sliders */}
       <div className="flex flex-col gap-3 pt-1">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <label
+              htmlFor="voice-vol-slider"
+              className="text-zinc-300 font-medium inline-flex items-center gap-1.5"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-orange-400" />
+              <span>Voiceover Volume (Full Clarity)</span>
+            </label>
+            <span className="font-mono tabular-nums text-zinc-100">{voicePct}%</span>
+          </div>
+          <input
+            id="voice-vol-slider"
+            type="range"
+            min={0.5}
+            max={1.4}
+            step={0.05}
+            value={voiceoverVolume}
+            onChange={(e) => onChangeVoiceoverVolume(Number(e.target.value))}
+            className="studio-slider w-full"
+          />
+        </div>
+
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-xs">
             <label
@@ -216,7 +244,7 @@ export const BackgroundMusicPanel: React.FC<BackgroundMusicPanelProps> = ({
               className="text-zinc-400 inline-flex items-center gap-1.5"
             >
               <Volume2 className="w-3.5 h-3.5 text-zinc-500" />
-              <span>Music Volume</span>
+              <span>Background Music (Soft Bed)</span>
             </label>
             <span className="font-mono tabular-nums text-zinc-200">{volumePct}%</span>
           </div>

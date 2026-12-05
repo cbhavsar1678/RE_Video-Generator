@@ -97,6 +97,3 @@ Do NOT include stage directions, brackets, emojis, or timestamps inside voiceove
   }
 }
 
-export const config = {
-  path: "/api/ai/script",
-};

@@ -26,6 +26,8 @@ import {
 import {
   buildWalkthroughScenes,
   createBlankProject,
+  DEFAULT_BUNDLED_VOICEOVER_URL,
+  DEFAULT_VOICEOVER_SCRIPT,
   getExportPresetById,
   SAMPLE_SAIVEN_PROJECT,
   VOICE_TONE_STYLES,
@@ -41,6 +43,7 @@ import {
 } from "./walkthrough/renderer";
 import {
   base64ToArrayBuffer,
+  connectClearVoiceChain,
   exportWalkthroughVideo,
   scheduleAmbientSoundtrack,
 } from "./walkthrough/audioEngine";
@@ -132,7 +135,8 @@ export default function App() {
   const [generatedVideoFilename, setGeneratedVideoFilename] = useState<string>("");
   const [generationCount, setGenerationCount] = useState(0);
 
-  // Background Music State
+  // Background Music & Mix State
+  const [voiceoverVolume, setVoiceoverVolume] = useState<number>(1.0);
   const [customMusicName, setCustomMusicName] = useState<string | null>(null);
   const [previewingTrackId, setPreviewingTrackId] = useState<MusicTrackId | null>(null);
   const [monitorDuringExport, setMonitorDuringExport] = useState<boolean>(true);
@@ -361,6 +365,30 @@ export default function App() {
         setGeneratedVoiceSig(`${voiceName}::${voiceTone}::${trimmed}`);
         return data.audioBase64;
       } catch (err: unknown) {
+        // Fallback to pre-bundled studio WAV for the default Siddhraj Zoey script
+        // so static deployments without Netlify Functions still play & export full female voiceover.
+        if (trimmed === DEFAULT_VOICEOVER_SCRIPT.trim()) {
+          try {
+            const wavResp = await fetch(DEFAULT_BUNDLED_VOICEOVER_URL);
+            if (wavResp.ok) {
+              const ab = await wavResp.arrayBuffer();
+              const bytes = new Uint8Array(ab);
+              let binary = "";
+              const chunk = 0x8000;
+              for (let i = 0; i < bytes.length; i += chunk) {
+                binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+              }
+              const b64 = btoa(binary);
+              setVoiceoverMimeType("audio/wav");
+              setVoiceoverBase64(b64);
+              setGeneratedVoiceSig(`${voiceName}::${voiceTone}::${trimmed}`);
+              setVoiceoverError(null);
+              return b64;
+            }
+          } catch {
+            // Fall through to report original error
+          }
+        }
         const msg = err instanceof Error ? err.message : "Unable to generate voiceover.";
         setVoiceoverError(msg);
         throw err;
@@ -404,6 +432,7 @@ export default function App() {
           const now = ctx.currentTime + 0.03;
 
           let voiceWindowSec: { start: number; end: number } | null = null;
+          const liveAudioNodes: AudioNode[] = [];
 
           if (voiceBufferRef.current) {
             const voiceOffsetInTimeline = project.voiceStartOffsetSec;
@@ -419,10 +448,13 @@ export default function App() {
               const src = ctx.createBufferSource();
               src.buffer = voiceBufferRef.current;
               src.playbackRate.value = rate;
-              const gain = ctx.createGain();
-              gain.gain.value = 1.15;
-              src.connect(gain);
-              gain.connect(ctx.destination);
+              const voiceChain = connectClearVoiceChain(
+                ctx,
+                src,
+                ctx.destination,
+                voiceoverVolume
+              );
+              liveAudioNodes.push(...voiceChain);
 
               const delaySec = overlapStart - safeStart;
               const bufOffset = (overlapStart - voiceOffsetInTimeline) * rate;
@@ -433,7 +465,7 @@ export default function App() {
           }
 
           if (project.ambientMusicEnabled) {
-            activeAmbientNodesRef.current = scheduleAmbientSoundtrack(
+            const musicNodes = scheduleAmbientSoundtrack(
               ctx,
               ctx.destination,
               safeStart,
@@ -447,7 +479,9 @@ export default function App() {
                 voiceWindowSec,
               }
             );
+            liveAudioNodes.push(...musicNodes);
           }
+          activeAmbientNodesRef.current = liveAudioNodes;
         } catch {
           // Continue visual playback if audio is blocked
         }
@@ -480,6 +514,7 @@ export default function App() {
       project.voicePlaybackRate,
       project.voiceStartOffsetSec,
       stopLiveAudio,
+      voiceoverVolume,
     ]
   );
 
@@ -939,6 +974,7 @@ export default function App() {
           audioContext: unlockedAudioCtx,
           customMusicBuffer: customMusicBufferRef.current,
           monitorAudio: monitorDuringExport && !isMuted,
+          voiceoverVolume,
           signal: controller.signal,
         }
       );
@@ -1407,10 +1443,12 @@ export default function App() {
             {/* Background Music Selector, Upload & Audio Mix */}
             <BackgroundMusicPanel
               project={project}
+              voiceoverVolume={voiceoverVolume}
               customMusicName={customMusicName}
               previewingTrackId={previewingTrackId}
               monitorDuringExport={monitorDuringExport}
               onUpdateProject={handleUpdateProject}
+              onChangeVoiceoverVolume={setVoiceoverVolume}
               onTogglePreviewTrack={handleTogglePreviewMusic}
               onUploadCustomMusic={handleUploadCustomMusic}
               onClearCustomMusic={handleClearCustomMusic}

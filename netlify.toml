@@ -12,6 +12,30 @@
     Cross-Origin-Opener-Policy = "same-origin-allow-popups"
 
 [[redirects]]
+  from = "/api/voiceover"
+  to = "/.netlify/functions/voiceover"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai/script"
+  to = "/.netlify/functions/ai-script"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai/fit-script"
+  to = "/.netlify/functions/ai-fit-script"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai/analyze-photo"
+  to = "/.netlify/functions/ai-analyze-photo"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

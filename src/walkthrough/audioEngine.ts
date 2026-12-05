@@ -24,6 +24,36 @@ export interface SoundtrackScheduleOptions {
 }
 
 /**
+ * Routes a voiceover AudioBufferSourceNode through broadcast vocal-clarity EQ
+ * (highpass rumble cut + 2.8 kHz speech presence boost) at full clear loudness.
+ */
+export function connectClearVoiceChain(
+  ctx: AudioContext,
+  source: AudioNode,
+  destination: AudioNode,
+  voiceVolume = 1.0
+): AudioNode[] {
+  const hp = ctx.createBiquadFilter();
+  hp.type = "highpass";
+  hp.frequency.setValueAtTime(85, ctx.currentTime);
+
+  const presence = ctx.createBiquadFilter();
+  presence.type = "peaking";
+  presence.frequency.setValueAtTime(2800, ctx.currentTime);
+  presence.Q.setValueAtTime(1.1, ctx.currentTime);
+  presence.gain.setValueAtTime(2.8, ctx.currentTime);
+
+  const voiceGain = ctx.createGain();
+  voiceGain.gain.setValueAtTime(Math.max(0.2, Math.min(2.4, voiceVolume * 1.75)), ctx.currentTime);
+
+  source.connect(hp);
+  hp.connect(presence);
+  presence.connect(voiceGain);
+  voiceGain.connect(destination);
+  return [hp, presence, voiceGain];
+}
+
+/**
  * Helper to create a short filtered noise burst for soft modern percussion (shaker / hi-hat).
  */
 function createNoiseBuffer(ctx: AudioContext, durationSec = 0.08): AudioBuffer {
@@ -61,23 +91,23 @@ export function scheduleAmbientSoundtrack(
   const clippedEnd = Math.min(totalDurationSec, Math.max(rangeStartSec + 0.2, rangeEndSec));
   const duration = Math.max(0.25, clippedEnd - rangeStartSec);
 
-  // Master music bus with smooth fade-in, voiceover auto-ducking, and fade-out
+  // Master music bus kept gently low so voiceover always stays crystal clear & dominant
   const masterGain = ctx.createGain();
-  const baseLevel = Math.min(0.95, Math.max(0.05, volume * 0.72));
-  const duckedLevel = baseLevel * 0.42;
+  const baseLevel = Math.min(0.55, Math.max(0.015, volume * 0.34));
+  const duckedLevel = baseLevel * 0.26;
 
   masterGain.gain.setValueAtTime(0.0001, playbackStartTime);
   const fadeInDur = Math.min(0.45, duration * 0.18);
   masterGain.gain.linearRampToValueAtTime(baseLevel, playbackStartTime + fadeInDur);
 
-  // Smooth auto-ducking while voiceover plays so speech stays crisp above music
+  // Deep smooth auto-ducking while voiceover speaks so every word is crystal clear
   if (voiceWindow) {
     const vStartRel = Math.max(fadeInDur, voiceWindow.start - rangeStartSec);
     const vEndRel = Math.min(duration - 0.5, voiceWindow.end - rangeStartSec);
     if (vEndRel > vStartRel + 0.25) {
       masterGain.gain.setValueAtTime(baseLevel, playbackStartTime + Math.max(fadeInDur, vStartRel - 0.15));
-      masterGain.gain.linearRampToValueAtTime(duckedLevel, playbackStartTime + vStartRel + 0.2);
-      masterGain.gain.setValueAtTime(duckedLevel, playbackStartTime + Math.max(vStartRel + 0.25, vEndRel - 0.2));
+      masterGain.gain.linearRampToValueAtTime(duckedLevel, playbackStartTime + vStartRel + 0.18);
+      masterGain.gain.setValueAtTime(duckedLevel, playbackStartTime + Math.max(vStartRel + 0.22, vEndRel - 0.18));
       masterGain.gain.linearRampToValueAtTime(baseLevel, playbackStartTime + Math.min(duration - 0.2, vEndRel + 0.35));
     }
   }
@@ -180,34 +210,34 @@ export function scheduleAmbientSoundtrack(
       const chord = chords[chordIdx];
       const beatInBar = b % 4;
 
-      // Punchy soft kick on beats 0 and 2
+      // Soft warm pulse on beats 0 and 2 (gentle so it never masks speech)
       if (beatInBar === 0 || beatInBar === 2) {
         const absStart = playbackStartTime + t;
         const kickOsc = ctx.createOscillator();
         const kickGain = ctx.createGain();
         kickOsc.type = "sine";
-        kickOsc.frequency.setValueAtTime(125, absStart);
-        kickOsc.frequency.exponentialRampToValueAtTime(46, absStart + 0.11);
-        kickGain.gain.setValueAtTime(0.32, absStart);
-        kickGain.gain.exponentialRampToValueAtTime(0.0001, absStart + 0.16);
+        kickOsc.frequency.setValueAtTime(112, absStart);
+        kickOsc.frequency.exponentialRampToValueAtTime(48, absStart + 0.1);
+        kickGain.gain.setValueAtTime(0.16, absStart);
+        kickGain.gain.exponentialRampToValueAtTime(0.0001, absStart + 0.14);
         kickOsc.connect(kickGain);
         kickGain.connect(masterGain);
         kickOsc.start(absStart);
-        kickOsc.stop(absStart + 0.18);
+        kickOsc.stop(absStart + 0.16);
         createdNodes.push(kickOsc, kickGain);
       }
 
-      // Crisp soft shaker/hat on off-beats
+      // Light airy shaker on off-beats
       if (t + beat * 0.5 < duration) {
         const hatStart = playbackStartTime + t + beat * 0.5;
         const hatSrc = ctx.createBufferSource();
         hatSrc.buffer = noiseBuf;
         const hatFilter = ctx.createBiquadFilter();
         hatFilter.type = "highpass";
-        hatFilter.frequency.setValueAtTime(5500, hatStart);
+        hatFilter.frequency.setValueAtTime(6000, hatStart);
         const hatGain = ctx.createGain();
-        hatGain.gain.setValueAtTime(0.085, hatStart);
-        hatGain.gain.exponentialRampToValueAtTime(0.0001, hatStart + 0.055);
+        hatGain.gain.setValueAtTime(0.035, hatStart);
+        hatGain.gain.exponentialRampToValueAtTime(0.0001, hatStart + 0.05);
         hatSrc.connect(hatFilter);
         hatFilter.connect(hatGain);
         hatGain.connect(masterGain);
@@ -378,6 +408,8 @@ export interface ExportVideoOptions {
   customMusicBuffer?: AudioBuffer | null;
   /** Play sound live through user's speakers while rendering */
   monitorAudio?: boolean;
+  /** Voiceover loudness multiplier (default 1.0 = full clear speech) */
+  voiceoverVolume?: number;
   signal?: AbortSignal;
 }
 
@@ -565,10 +597,12 @@ export async function exportWalkthroughVideo(
         const voiceSource = audioCtx.createBufferSource();
         voiceSource.buffer = voiceBuffer;
         voiceSource.playbackRate.value = rate;
-        const voiceGain = audioCtx.createGain();
-        voiceGain.gain.value = 1.15;
-        voiceSource.connect(voiceGain);
-        voiceGain.connect(mixBus);
+        const voiceNodes = connectClearVoiceChain(
+          audioCtx,
+          voiceSource,
+          mixBus,
+          options?.voiceoverVolume ?? 1.0
+        );
 
         const delayIntoExport = overlapStart - trimStart;
         const bufferOffset = (overlapStart - voiceStartInTimeline) * rate;
@@ -579,7 +613,7 @@ export async function exportWalkthroughVideo(
           Math.max(0, bufferOffset),
           Math.max(0.05, playBufferDuration)
         );
-        activeNodes.push(voiceSource, voiceGain);
+        activeNodes.push(voiceSource, ...voiceNodes);
       }
     }
 

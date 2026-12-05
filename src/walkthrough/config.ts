@@ -216,6 +216,9 @@ export const VOICE_TONE_STYLES: Record<VoiceToneMode, string> = {
 export const DEFAULT_VOICEOVER_SCRIPT =
   "गांधीनगर के रंदेसन स्थित प्रीमियम प्रोजेक्ट Siddhraj Zoey में Saiven Realty के पास 3 BHK के बेहतरीन flats resale or rent दोनों के लिए उपलब्ध हैं। GIFT City और PDEU के करीब, सभी आधुनिक सुविधाओं से लैस इन घरों की अधिक जानकारी और साइट विज़िट के लिए नीचे दिए गए नंबर पर अभी कॉल करें।";
 
+export const DEFAULT_BUNDLED_VOICEOVER_URL =
+  "/assets/aistudio/default-voiceover-siddhraj-zoey.wav";
+
 export const SAMPLE_SAIVEN_PROJECT: WalkthroughProject = {
   projectName: "Siddhraj Zoey",
   brandName: "Saiven Realty",
@@ -318,7 +321,7 @@ export const SAMPLE_SAIVEN_PROJECT: WalkthroughProject = {
   voicePlaybackRate: 1.12,
   voiceStartOffsetSec: 1.0,
   ambientMusicEnabled: true,
-  ambientMusicVolume: 0.55,
+  ambientMusicVolume: 0.18,
   musicTrackId: "upbeat-promo",
   showSubtleCaptions: true,
   keepCornerLogoOnOutro: false,
@@ -353,7 +356,7 @@ export function createBlankProject(): WalkthroughProject {
     voicePlaybackRate: 1.1,
     voiceStartOffsetSec: 1.0,
     ambientMusicEnabled: true,
-    ambientMusicVolume: 0.55,
+    ambientMusicVolume: 0.18,
     musicTrackId: "upbeat-promo",
     showSubtleCaptions: true,
     keepCornerLogoOnOutro: false,
