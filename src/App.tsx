@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   onAuthStateChanged,
-  signInWithPopup,
   signOut,
   type User,
 } from "firebase/auth";
@@ -19,7 +18,10 @@ import {
 import { CinemaStage } from "./components/CinemaStage";
 import { VoiceoverPanel } from "./components/VoiceoverPanel";
 import { MediaManager } from "./components/MediaManager";
-import { ProjectLibraryPanel } from "./components/ProjectLibraryPanel";
+import {
+  ProjectLibraryPanel,
+  type AuthDomainIssue,
+} from "./components/ProjectLibraryPanel";
 import {
   buildWalkthroughScenes,
   createBlankProject,
@@ -40,16 +42,26 @@ import {
   exportWalkthroughVideo,
   scheduleAmbientSoundtrack,
 } from "./walkthrough/audioEngine";
-import { auth, googleProvider } from "./lib/firebase";
+import {
+  auth,
+  consumePendingRedirectSignIn,
+  FIREBASE_AUTH_DOMAINS_URL,
+  signInWithGoogleResilient,
+} from "./lib/firebase";
+import { postJsonApi } from "./lib/apiClient";
 import { storeFileInVault } from "./lib/mediaVault";
 import {
+  countLocalProjects,
   deleteProjectFromFirestore,
   deleteProjectLocally,
+  exportProjectBundleJson,
   hydrateProjectMediaUrls,
+  importProjectBundleJson,
   listProjectsFromFirestore,
   listProjectsLocally,
   saveProjectLocally,
   saveProjectToFirestore,
+  syncLocalProjectsToCloud,
   type SavedProjectSummary,
 } from "./lib/projectStore";
 
@@ -85,6 +97,10 @@ export default function App() {
   const [isSavingProject, setIsSavingProject] = useState(false);
   const [saveStatusMessage, setSaveStatusMessage] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [authDomainIssue, setAuthDomainIssue] = useState<AuthDomainIssue | null>(null);
+  const [localPendingCount, setLocalPendingCount] = useState<number>(() =>
+    countLocalProjects()
+  );
 
   // Active Studio Project State
   const [project, setProject] = useState<WalkthroughProject>(SAMPLE_SAIVEN_PROJECT);
@@ -99,6 +115,7 @@ export default function App() {
 
   // Voiceover State
   const [voiceoverBase64, setVoiceoverBase64] = useState<string | null>(null);
+  const [voiceoverMimeType, setVoiceoverMimeType] = useState<string>("audio/wav");
   const [voiceoverDurationSec, setVoiceoverDurationSec] = useState<number | null>(null);
   const [voiceoverLoading, setVoiceoverLoading] = useState(false);
   const [voiceoverError, setVoiceoverError] = useState<string | null>(null);
@@ -136,11 +153,27 @@ export default function App() {
     generatedVoiceSig.length > 0 &&
     currentVoiceSig !== generatedVoiceSig;
 
-  // Subscribe to Firebase Auth state
+  // Subscribe to Firebase Auth state & resolve any redirect login fallback
   useEffect(() => {
+    consumePendingRedirectSignIn().then((failure) => {
+      if (!failure) return;
+      if (failure.isUnauthorizedDomain) {
+        setAuthDomainIssue({
+          hostname: failure.currentHostname,
+          consoleUrl: FIREBASE_AUTH_DOMAINS_URL,
+        });
+      }
+      setStorageError(failure.message);
+    });
+
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
+      if (nextUser) {
+        setAuthDomainIssue(null);
+        setStorageError(null);
+      }
+      setLocalPendingCount(countLocalProjects());
     });
     return unsubscribe;
   }, []);
@@ -157,6 +190,7 @@ export default function App() {
         const localList = await listProjectsLocally();
         setSavedProjects(localList);
       }
+      setLocalPendingCount(countLocalProjects());
     } catch (err: unknown) {
       setStorageError(
         err instanceof Error ? err.message : "Could not load saved projects."
@@ -277,26 +311,23 @@ export default function App() {
       setVoiceoverLoading(true);
       setVoiceoverError(null);
       try {
-        const resp = await fetch("/api/voiceover", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: trimmed,
-            voiceName,
-            style: VOICE_TONE_STYLES[voiceTone],
-            bypassCache,
-          }),
+        const data = await postJsonApi<{
+          audioBase64: string;
+          mimeType?: string;
+          durationSec?: number;
+        }>("/api/voiceover", {
+          text: trimmed,
+          voiceName,
+          style: VOICE_TONE_STYLES[voiceTone],
+          bypassCache,
         });
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data?.error || "Voiceover synthesis failed.");
-        }
+        setVoiceoverMimeType(data.mimeType || "audio/wav");
         setVoiceoverBase64(data.audioBase64);
         if (typeof data.durationSec === "number" && data.durationSec > 0) {
           setVoiceoverDurationSec(data.durationSec);
         }
         setGeneratedVoiceSig(`${voiceName}::${voiceTone}::${trimmed}`);
-        return data.audioBase64 as string;
+        return data.audioBase64;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Unable to generate voiceover.";
         setVoiceoverError(msg);
@@ -437,20 +468,25 @@ export default function App() {
     };
   }, [generatedVideoUrl]);
 
-  // Auth Handlers
+  // Auth Handlers (resilient popup -> redirect fallback + unauthorized-domain guide)
   const handleSignIn = async () => {
     setStorageError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err: unknown) {
-      setStorageError(
-        err instanceof Error ? err.message : "Google Sign-In failed."
-      );
+    setAuthDomainIssue(null);
+    const result = await signInWithGoogleResilient();
+    if (!result.ok) {
+      if (result.failure.isUnauthorizedDomain) {
+        setAuthDomainIssue({
+          hostname: result.failure.currentHostname,
+          consoleUrl: FIREBASE_AUTH_DOMAINS_URL,
+        });
+      }
+      setStorageError(result.failure.message);
     }
   };
 
   const handleSignOut = async () => {
     setStorageError(null);
+    setAuthDomainIssue(null);
     try {
       await signOut(auth);
       setProject((prev) => ({ ...prev, id: undefined }));
@@ -458,6 +494,74 @@ export default function App() {
       setStorageError(
         err instanceof Error ? err.message : "Sign-out failed."
       );
+    }
+  };
+
+  const handleSyncLocalToCloud = async () => {
+    if (!user?.uid) return;
+    setIsSavingProject(true);
+    setStorageError(null);
+    try {
+      const count = await syncLocalProjectsToCloud(user.uid);
+      setLocalPendingCount(countLocalProjects());
+      await refreshProjectLibrary(user);
+      showTemporaryStatus(
+        count > 0 ? `Synced ${count} project${count === 1 ? "" : "s"} to Cloud` : "All synced"
+      );
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : "Could not sync local projects to cloud."
+      );
+    } finally {
+      setIsSavingProject(false);
+    }
+  };
+
+  const handleExportProjectJson = async (target?: WalkthroughProject) => {
+    setStorageError(null);
+    try {
+      const sourceProject = target ?? project;
+      const json = await exportProjectBundleJson(sourceProject);
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${slugifyProjectName(sourceProject.projectName)}.walkthrough.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1200);
+      showTemporaryStatus("Downloaded project backup (.json)");
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : "Could not export project backup."
+      );
+    }
+  };
+
+  const handleImportProjectJson = async (file: File) => {
+    setStorageError(null);
+    setIsSavingProject(true);
+    try {
+      const text = await file.text();
+      const imported = await importProjectBundleJson(text);
+      const saved = user?.uid
+        ? await saveProjectToFirestore(user.uid, imported)
+        : await saveProjectLocally(imported);
+
+      pausePlayback();
+      setProject(saved.project);
+      setSavedProjects((prev) => [saved, ...prev]);
+      setLocalPendingCount(countLocalProjects());
+      setCurrentTime(saved.project.trimStartSec);
+      setViewMode("live");
+      showTemporaryStatus(`Imported "${saved.project.projectName}"`);
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : "Could not import project backup file."
+      );
+    } finally {
+      setIsSavingProject(false);
     }
   };
 
@@ -485,6 +589,7 @@ export default function App() {
         const filtered = prev.filter((p) => p.id !== saved.id);
         return [saved, ...filtered];
       });
+      setLocalPendingCount(countLocalProjects());
       showTemporaryStatus(
         user ? "Saved to Cloud" : "Saved Locally"
       );
@@ -694,15 +799,26 @@ export default function App() {
     ).catch(() => {});
   };
 
+  const triggerFileDownload = (url: string, filename: string) => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
   // Unified Generate / Regenerate Video Pipeline (respecting Trim + Export Preset!)
   const handleGenerateVideo = async (options?: {
     forceFreshVoice?: boolean;
     shuffleMotion?: boolean;
+    autoDownload?: boolean;
   }) => {
     if (isGeneratingVideo) return;
 
     const forceFreshVoice = Boolean(options?.forceFreshVoice);
     const shuffleMotion = Boolean(options?.shuffleMotion);
+    const autoDownload = Boolean(options?.autoDownload);
 
     pausePlayback();
     setViewMode("live");
@@ -738,13 +854,19 @@ export default function App() {
             : "Synthesizing female voiceover…"
         );
         setGenerationProgress(6);
-        activeVoiceBase64 = await generateVoiceover(
-          project.voiceoverScript,
-          project.voiceName,
-          project.voiceTone,
-          forceFreshVoice
-        );
-      } else if (!hasScript) {
+        try {
+          activeVoiceBase64 = await generateVoiceover(
+            project.voiceoverScript,
+            project.voiceName,
+            project.voiceTone,
+            forceFreshVoice
+          );
+        } catch {
+          // On static deployments (e.g., Netlify without API backend), continue rendering
+          // with any uploaded/existing audio or ambient soundtrack so download still works.
+          activeVoiceBase64 = voiceoverBase64;
+        }
+      } else if (!hasScript && !voiceoverBase64) {
         activeVoiceBase64 = null;
       }
 
@@ -777,6 +899,10 @@ export default function App() {
       setGeneratedVideoFilename(filename);
       setGenerationCount((c) => c + 1);
       setViewMode("rendered");
+
+      if (autoDownload) {
+        triggerFileDownload(url, filename);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Video generation failed.";
       if (msg !== "Video generation cancelled.") {
@@ -786,6 +912,34 @@ export default function App() {
       setIsGeneratingVideo(false);
       setGenerationStage("");
       exportAbortRef.current = null;
+    }
+  };
+
+  const handleDownloadVideo = () => {
+    if (generatedVideoUrl && generatedVideoFilename && !isGeneratingVideo) {
+      triggerFileDownload(generatedVideoUrl, generatedVideoFilename);
+      return;
+    }
+    handleGenerateVideo({ forceFreshVoice: false, autoDownload: true });
+  };
+
+  const handleUploadAudioFile = async (file: File) => {
+    setVoiceoverError(null);
+    try {
+      const ab = await file.arrayBuffer();
+      const bytes = new Uint8Array(ab);
+      let binary = "";
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      const b64 = btoa(binary);
+      setVoiceoverMimeType(file.type || "audio/mpeg");
+      setVoiceoverBase64(b64);
+      setGeneratedVoiceSig(currentVoiceSig || `custom::${file.name}`);
+      showTemporaryStatus(`Loaded audio "${file.name}"`);
+    } catch {
+      setVoiceoverError("Could not read uploaded audio file.");
     }
   };
 
@@ -853,7 +1007,7 @@ export default function App() {
   const handleTestVoiceOnly = () => {
     if (!voiceoverBase64) return;
     pausePlayback();
-    const audio = new Audio(`data:audio/wav;base64,${voiceoverBase64}`);
+    const audio = new Audio(`data:${voiceoverMimeType};base64,${voiceoverBase64}`);
     audio.playbackRate = project.voicePlaybackRate;
     soloAudioRef.current = audio;
     audio.play().catch(() => {});
@@ -862,11 +1016,18 @@ export default function App() {
   const handleDownloadWav = () => {
     if (!voiceoverBase64) return;
     const ab = base64ToArrayBuffer(voiceoverBase64);
-    const blob = new Blob([ab], { type: "audio/wav" });
+    const blob = new Blob([ab], { type: voiceoverMimeType });
+    const ext = voiceoverMimeType.includes("mpeg")
+      ? "mp3"
+      : voiceoverMimeType.includes("mp4") || voiceoverMimeType.includes("m4a")
+        ? "m4a"
+        : voiceoverMimeType.includes("ogg")
+          ? "ogg"
+          : "wav";
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${slugifyProjectName(project.projectName)}-voiceover.wav`;
+    a.download = `${slugifyProjectName(project.projectName)}-voiceover.${ext}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1013,14 +1174,19 @@ export default function App() {
           isSaving={isSavingProject}
           saveStatusMessage={saveStatusMessage}
           storageError={storageError}
+          authDomainIssue={authDomainIssue}
+          localPendingCount={localPendingCount}
           onSignIn={handleSignIn}
           onSignOut={handleSignOut}
+          onSyncLocalToCloud={handleSyncLocalToCloud}
           onSaveCurrent={() => handleSaveProject(false)}
           onSaveAsNew={() => handleSaveProject(true)}
           onNewProject={handleNewBlankProject}
           onLoadProject={handleLoadRecordedProject}
           onDuplicateProject={handleDuplicateRecordedProject}
           onDeleteProject={handleDeleteRecordedProject}
+          onExportProjectJson={handleExportProjectJson}
+          onImportProjectJson={handleImportProjectJson}
         />
 
         {/* Generation Error / Ready Banner */}
@@ -1099,6 +1265,7 @@ export default function App() {
               onSelectExportPreset={handleSelectExportPreset}
               onToggleAmbientMusic={handleToggleAmbientMusic}
               onGenerateVideo={handleGenerateVideo}
+              onDownloadVideo={handleDownloadVideo}
               onCancelGeneration={handleCancelGeneration}
             />
           </div>
@@ -1122,6 +1289,7 @@ export default function App() {
               }}
               onTestVoiceOnly={handleTestVoiceOnly}
               onDownloadWav={handleDownloadWav}
+              onUploadAudioFile={handleUploadAudioFile}
             />
 
             {/* Live Timeline & Export Summary */}
@@ -1229,6 +1397,16 @@ export default function App() {
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Regenerate All</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadVideo}
+              disabled={isGeneratingVideo || !assetsReady}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{generatedVideoUrl ? "Download Video" : "Render & Download"}</span>
             </button>
           </div>
         </section>

@@ -17,6 +17,7 @@ import type {
   WalkthroughScene,
 } from "../walkthrough/config";
 import { imageUrlToCompactJpegBase64 } from "../lib/mediaVault";
+import { postJsonApi } from "../lib/apiClient";
 
 interface MediaManagerProps {
   project: WalkthroughProject;
@@ -74,13 +75,11 @@ export const MediaManager: React.FC<MediaManagerProps> = ({
     setAnalyzingIds((prev) => new Set(prev).add(item.id));
     try {
       const imageBase64 = await imageUrlToCompactJpegBase64(item.imageSrc);
-      const resp = await fetch("/api/ai/analyze-photo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageBase64 }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || "Photo analysis failed.");
+      const data = await postJsonApi<{
+        category: "exterior" | "interior";
+        title: string;
+        recommendedMotion: ProjectMediaItem["motion"];
+      }>("/api/ai/analyze-photo", { imageBase64 });
       onUpdateMediaItem(item.id, {
         category: data.category,
         title: data.title,

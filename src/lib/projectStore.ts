@@ -12,7 +12,12 @@ import {
   where,
 } from "firebase/firestore";
 import { db, handleFirestoreError, OperationType } from "./firebase";
-import { resolveMediaRefToUrl } from "./mediaVault";
+import {
+  isIdbRef,
+  resolveMediaRefToDataUrl,
+  resolveMediaRefToUrl,
+  storeDataUrlInVault,
+} from "./mediaVault";
 import {
   EXPORT_PRESETS,
   type AspectRatioMode,
@@ -415,3 +420,106 @@ export function deleteProjectLocally(projectId: string): void {
   const entries = readLocalRaw().filter((e) => e.id !== projectId);
   writeLocalRaw(entries);
 }
+
+export function countLocalProjects(): number {
+  return readLocalRaw().length;
+}
+
+export async function syncLocalProjectsToCloud(uid: string): Promise<number> {
+  const localProjects = await listProjectsLocally();
+  if (localProjects.length === 0) return 0;
+
+  let syncedCount = 0;
+  for (const item of localProjects) {
+    await saveProjectToFirestore(uid, { ...item.project, id: undefined });
+    deleteProjectLocally(item.id);
+    syncedCount += 1;
+  }
+  return syncedCount;
+}
+
+// =========================================================================
+// Portable Project File Download & Import (.walkthrough.json)
+// =========================================================================
+
+interface PortableProjectBundle {
+  format: "walkthrough-studio-project-v1";
+  exportedAt: string;
+  project: Record<string, unknown>;
+  embeddedAssets: Record<string, string>;
+}
+
+export async function exportProjectBundleJson(
+  project: WalkthroughProject
+): Promise<string> {
+  const sanitized = buildValidatedPayload(project);
+  const embeddedAssets: Record<string, string> = {};
+
+  const refsToEmbed = new Set<string>();
+  if (isIdbRef(sanitized.logoRef)) refsToEmbed.add(sanitized.logoRef);
+  if (isIdbRef(sanitized.introImageRef)) refsToEmbed.add(sanitized.introImageRef);
+  if (isIdbRef(sanitized.outroImageRef)) refsToEmbed.add(sanitized.outroImageRef);
+  for (const item of sanitized.mediaItems) {
+    const ref = typeof item.imageRef === "string" ? item.imageRef : "";
+    if (isIdbRef(ref)) refsToEmbed.add(ref);
+  }
+
+  for (const ref of refsToEmbed) {
+    const dataUrl = await resolveMediaRefToDataUrl(ref);
+    if (dataUrl) {
+      embeddedAssets[ref] = dataUrl;
+    }
+  }
+
+  const bundle: PortableProjectBundle = {
+    format: "walkthrough-studio-project-v1",
+    exportedAt: new Date().toISOString(),
+    project: sanitized as unknown as Record<string, unknown>,
+    embeddedAssets,
+  };
+
+  return JSON.stringify(bundle, null, 2);
+}
+
+export async function importProjectBundleJson(
+  jsonText: string
+): Promise<WalkthroughProject> {
+  const parsed = JSON.parse(jsonText) as Partial<PortableProjectBundle>;
+  if (!parsed || typeof parsed !== "object" || !parsed.project) {
+    throw new Error("Invalid project backup file.");
+  }
+
+  const data = { ...parsed.project } as Record<string, unknown>;
+  const embedded = parsed.embeddedAssets || {};
+  const remapped = new Map<string, string>();
+
+  for (const [oldRef, dataUrl] of Object.entries(embedded)) {
+    if (typeof dataUrl === "string" && dataUrl.startsWith("data:image/")) {
+      const stored = await storeDataUrlInVault(dataUrl);
+      remapped.set(oldRef, stored.ref);
+    }
+  }
+
+  const mapRef = (val: unknown): string => {
+    const s = String(val ?? "");
+    return remapped.get(s) ?? s;
+  };
+
+  data.logoRef = mapRef(data.logoRef);
+  data.introImageRef = mapRef(data.introImageRef);
+  data.outroImageRef = mapRef(data.outroImageRef);
+
+  if (Array.isArray(data.mediaItems)) {
+    data.mediaItems = data.mediaItems.map((raw) => {
+      if (!raw || typeof raw !== "object") return raw;
+      const item = { ...(raw as Record<string, unknown>) };
+      item.imageRef = mapRef(item.imageRef);
+      return item;
+    });
+  }
+
+  const reconstructed = docDataToProject("", data);
+  reconstructed.id = undefined;
+  return hydrateProjectMediaUrls(reconstructed);
+}
+

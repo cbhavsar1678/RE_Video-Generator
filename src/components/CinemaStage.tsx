@@ -48,7 +48,12 @@ interface CinemaStageProps {
   onToggleMute: () => void;
   onSelectExportPreset: (preset: ExportPreset) => void;
   onToggleAmbientMusic: () => void;
-  onGenerateVideo: (options?: { forceFreshVoice?: boolean; shuffleMotion?: boolean }) => void;
+  onGenerateVideo: (options?: {
+    forceFreshVoice?: boolean;
+    shuffleMotion?: boolean;
+    autoDownload?: boolean;
+  }) => void;
+  onDownloadVideo: () => void;
   onCancelGeneration: () => void;
 }
 
@@ -86,6 +91,7 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
   onSelectExportPreset,
   onToggleAmbientMusic,
   onGenerateVideo,
+  onDownloadVideo,
   onCancelGeneration,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -339,7 +345,7 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
         onSelectPreset={onSelectExportPreset}
       />
 
-      {/* Generate / Regenerate Action Strip */}
+      {/* Generate / Regenerate / Download Action Strip */}
       <div className="rounded-xl bg-zinc-900/50 border border-zinc-800/80 p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -377,16 +383,20 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
           </button>
         </div>
 
-        {generatedVideoUrl && !isGeneratingVideo && (
-          <a
-            href={generatedVideoUrl}
-            download={generatedVideoFilename}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download Video</span>
-          </a>
-        )}
+        <button
+          type="button"
+          onClick={onDownloadVideo}
+          disabled={isGeneratingVideo || !assetsReady}
+          title={
+            generatedVideoUrl
+              ? `Download ${generatedVideoFilename}`
+              : "Renders and downloads your trimmed walkthrough video"
+          }
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>{generatedVideoUrl ? "Download Video" : "Render & Download"}</span>
+        </button>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   FolderKanban,
   Save,
@@ -7,14 +7,27 @@ import {
   FolderPlus,
   Pencil,
   Cloud,
+  CloudUpload,
   LogIn,
   LogOut,
   Search,
   Loader2,
   HardDrive,
+  Download,
+  Upload,
+  ExternalLink,
+  Copy,
+  Check,
+  AlertTriangle,
 } from "lucide-react";
 import type { User } from "firebase/auth";
 import type { SavedProjectSummary } from "../lib/projectStore";
+import type { WalkthroughProject } from "../walkthrough/config";
+
+export interface AuthDomainIssue {
+  hostname: string;
+  consoleUrl: string;
+}
 
 interface ProjectLibraryPanelProps {
   user: User | null;
@@ -25,14 +38,19 @@ interface ProjectLibraryPanelProps {
   isSaving: boolean;
   saveStatusMessage: string | null;
   storageError: string | null;
+  authDomainIssue: AuthDomainIssue | null;
+  localPendingCount: number;
   onSignIn: () => void;
   onSignOut: () => void;
+  onSyncLocalToCloud: () => void;
   onSaveCurrent: () => void;
   onSaveAsNew: () => void;
   onNewProject: () => void;
   onLoadProject: (item: SavedProjectSummary) => void;
   onDuplicateProject: (item: SavedProjectSummary) => void;
   onDeleteProject: (item: SavedProjectSummary) => void;
+  onExportProjectJson: (proj?: WalkthroughProject) => void;
+  onImportProjectJson: (file: File) => void;
 }
 
 function formatUpdatedDate(ms: number): string {
@@ -57,17 +75,24 @@ export const ProjectLibraryPanel: React.FC<ProjectLibraryPanelProps> = ({
   isSaving,
   saveStatusMessage,
   storageError,
+  authDomainIssue,
+  localPendingCount,
   onSignIn,
   onSignOut,
+  onSyncLocalToCloud,
   onSaveCurrent,
   onSaveAsNew,
   onNewProject,
   onLoadProject,
   onDuplicateProject,
   onDeleteProject,
+  onExportProjectJson,
+  onImportProjectJson,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const filtered = savedProjects.filter((entry) => {
     const q = searchQuery.trim().toLowerCase();
@@ -80,12 +105,20 @@ export const ProjectLibraryPanel: React.FC<ProjectLibraryPanelProps> = ({
     );
   });
 
+  const handleCopyHostname = () => {
+    if (!authDomainIssue?.hostname) return;
+    navigator.clipboard?.writeText(authDomainIssue.hostname).then(() => {
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 1800);
+    });
+  };
+
   return (
     <section
       id="projects"
       className="rounded-xl bg-zinc-900/60 border border-zinc-800/80 p-5 sm:p-6 flex flex-col gap-5"
     >
-      {/* Library Header + Auth Sync + Save Controls */}
+      {/* Library Header + Auth Sync + Save & Backup Controls */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
         <div className="flex items-start gap-3">
           <FolderKanban className="w-5 h-5 text-orange-400 shrink-0 mt-0.5" />
@@ -94,7 +127,9 @@ export const ProjectLibraryPanel: React.FC<ProjectLibraryPanelProps> = ({
               Recorded Projects Library
             </h2>
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-              <span>{savedProjects.length} saved project{savedProjects.length === 1 ? "" : "s"}</span>
+              <span>
+                {savedProjects.length} saved project{savedProjects.length === 1 ? "" : "s"}
+              </span>
               <span aria-hidden="true">·</span>
               {user ? (
                 <span className="inline-flex items-center gap-1 text-zinc-300">
@@ -150,8 +185,51 @@ export const ProjectLibraryPanel: React.FC<ProjectLibraryPanelProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-800 hover:border-zinc-700 text-zinc-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FolderPlus className="w-3.5 h-3.5" />
-            <span>Add New Project</span>
+            <span>Add New</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => onExportProjectJson()}
+            title="Download active project backup file (.json)"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-zinc-100 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export JSON</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => importInputRef.current?.click()}
+            title="Import a downloaded project backup (.json)"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-zinc-100 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Import JSON</span>
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onImportProjectJson(file);
+              e.target.value = "";
+            }}
+          />
+
+          {user && localPendingCount > 0 && (
+            <button
+              type="button"
+              onClick={onSyncLocalToCloud}
+              disabled={isSaving}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-700/60 text-emerald-300 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <CloudUpload className="w-3.5 h-3.5" />
+              <span>Sync {localPendingCount} Local to Cloud</span>
+            </button>
+          )}
 
           {authReady &&
             (user ? (
@@ -176,7 +254,60 @@ export const ProjectLibraryPanel: React.FC<ProjectLibraryPanelProps> = ({
         </div>
       </div>
 
-      {storageError && (
+      {/* Actionable Authorized Domain Guide for Netlify / Custom Domains */}
+      {authDomainIssue && (
+        <div className="rounded-lg bg-amber-950/30 border border-amber-800/60 p-4 flex flex-col gap-2.5 text-xs text-amber-100">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="flex-1">
+              <div className="font-semibold text-amber-200">
+                Authorize "{authDomainIssue.hostname}" in Firebase to enable Google Login &amp; Cloud Save
+              </div>
+              <p className="text-amber-200/80 mt-1 leading-relaxed">
+                Firebase blocks Google Sign-In on new domains until they are allowlisted. In the Firebase Console, open{" "}
+                <span className="font-medium text-amber-100">
+                  Authentication → Settings → Authorized domains
+                </span>{" "}
+                and click <span className="font-medium text-amber-100">Add domain</span> for{" "}
+                <code className="px-1.5 py-0.5 rounded bg-black/40 font-mono text-amber-200">
+                  {authDomainIssue.hostname}
+                </code>
+                . Meanwhile, Local Save &amp; Export JSON work immediately on this domain.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pl-6">
+            <button
+              type="button"
+              onClick={handleCopyHostname}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-900/50 hover:bg-amber-900/80 border border-amber-700/60 text-amber-100 text-xs font-medium transition-colors cursor-pointer"
+            >
+              {copiedDomain ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>Copied {authDomainIssue.hostname}</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy Domain</span>
+                </>
+              )}
+            </button>
+            <a
+              href={authDomainIssue.consoleUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition-colors"
+            >
+              <span>Open Firebase Authorized Domains</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        </div>
+      )}
+
+      {storageError && !authDomainIssue && (
         <div className="rounded-lg bg-red-950/40 border border-red-900/60 px-3.5 py-2.5 text-xs text-red-200">
           {storageError}
         </div>
@@ -210,7 +341,7 @@ export const ProjectLibraryPanel: React.FC<ProjectLibraryPanelProps> = ({
               : "No projects match your filter"}
           </p>
           <p className="text-[11px] text-zinc-500 mt-1">
-            Click <span className="text-zinc-300">Save Project</span> to record your active walkthrough so you can edit, regenerate, or delete it anytime.
+            Click <span className="text-zinc-300">Save Project</span> to record your active walkthrough so you can edit, export, or delete it anytime.
           </p>
         </div>
       ) : (
@@ -288,6 +419,16 @@ export const ProjectLibraryPanel: React.FC<ProjectLibraryPanelProps> = ({
                   </button>
 
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onExportProjectJson(item.project)}
+                      aria-label={`Download backup for ${p.projectName}`}
+                      title="Download project backup (.json)"
+                      className="p-1.5 rounded-md bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => onDuplicateProject(item)}

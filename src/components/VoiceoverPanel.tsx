@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Mic,
   RefreshCw,
   Download,
+  Upload,
   Volume2,
   AlertCircle,
   Wand2,
@@ -11,6 +12,7 @@ import {
   Loader2,
 } from "lucide-react";
 import type { WalkthroughProject } from "../walkthrough/config";
+import { postJsonApi } from "../lib/apiClient";
 
 interface VoiceoverPanelProps {
   project: WalkthroughProject;
@@ -23,6 +25,7 @@ interface VoiceoverPanelProps {
   onRegenerate: () => void;
   onTestVoiceOnly: () => void;
   onDownloadWav: () => void;
+  onUploadAudioFile: (file: File) => void;
 }
 
 export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
@@ -36,7 +39,9 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
   onRegenerate,
   onTestVoiceOnly,
   onDownloadWav,
+  onUploadAudioFile,
 }) => {
+  const audioUploadRef = useRef<HTMLInputElement | null>(null);
   const [aiLanguage, setAiLanguage] = useState<"hinglish" | "hindi" | "english">("hinglish");
   const [aiHighlights, setAiHighlights] = useState("");
   const [aiWriting, setAiWriting] = useState(false);
@@ -59,22 +64,20 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
     setAiWriting(true);
     setAiError(null);
     try {
-      const resp = await fetch("/api/ai/script", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectName: project.projectName,
-          brandName: project.brandName,
-          locationLine: project.locationLine,
-          propertyTagline: project.propertyTagline,
-          highlights: aiHighlights,
-          language: aiLanguage,
-          tone: project.voiceTone,
-          durationSec: trimmedDurationSec,
-        }),
+      const data = await postJsonApi<{
+        voiceoverScript: string;
+        propertyTagline?: string;
+        socialCaption?: string;
+      }>("/api/ai/script", {
+        projectName: project.projectName,
+        brandName: project.brandName,
+        locationLine: project.locationLine,
+        propertyTagline: project.propertyTagline,
+        highlights: aiHighlights,
+        language: aiLanguage,
+        tone: project.voiceTone,
+        durationSec: trimmedDurationSec,
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || "AI script generation failed.");
 
       const patch: Partial<WalkthroughProject> = {
         voiceoverScript: data.voiceoverScript,
@@ -98,17 +101,11 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
     setAiFitting(true);
     setAiError(null);
     try {
-      const resp = await fetch("/api/ai/fit-script", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          script: project.voiceoverScript,
-          targetDurationSec: trimmedDurationSec,
-          tone: project.voiceTone,
-        }),
+      const data = await postJsonApi<{ voiceoverScript: string }>("/api/ai/fit-script", {
+        script: project.voiceoverScript,
+        targetDurationSec: trimmedDurationSec,
+        tone: project.voiceTone,
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || "Could not optimize script length.");
       onUpdateProject({ voiceoverScript: data.voiceoverScript });
     } catch (err: unknown) {
       setAiError(err instanceof Error ? err.message : "Could not optimize script.");
@@ -423,11 +420,33 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
           type="button"
           onClick={onDownloadWav}
           disabled={!voiceoverBase64 || isGenerating}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
           <span>WAV</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => audioUploadRef.current?.click()}
+          disabled={isGenerating}
+          title="Upload your own MP3, WAV, or M4A voiceover file"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Upload className="w-3.5 h-3.5" />
+          <span>Upload Audio</span>
+        </button>
+        <input
+          ref={audioUploadRef}
+          type="file"
+          accept="audio/*"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onUploadAudioFile(file);
+            e.target.value = "";
+          }}
+        />
       </div>
     </section>
   );

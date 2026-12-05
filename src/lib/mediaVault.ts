@@ -103,3 +103,39 @@ export async function imageUrlToCompactJpegBase64(
   const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
   return dataUrl.split(",")[1] || "";
 }
+
+export async function resolveMediaRefToDataUrl(
+  ref: string | null | undefined
+): Promise<string | null> {
+  if (!ref || !isIdbRef(ref)) return null;
+  const key = ref.slice(IDB_PREFIX.length);
+  try {
+    const db = await openVaultDb();
+    const blob = await new Promise<Blob | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).get(key);
+      req.onsuccess = () => resolve(req.result as Blob | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (!blob) return null;
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function storeDataUrlInVault(dataUrl: string): Promise<{
+  ref: string;
+  objectUrl: string;
+}> {
+  const resp = await fetch(dataUrl);
+  const blob = await resp.blob();
+  return storeFileInVault(blob);
+}
+
